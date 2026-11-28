@@ -74,7 +74,7 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
     quantity,
   });
   const missing = variant.choiceGroups.filter((group) => group.required && !selectedChoices.some((choice) => choice.groupId === group.id));
-  const sideSelections = selectedChoices.filter((choice) => isSideChoiceGroup(choice.group));
+  const sideGroups = enhanceOffer ? variant.choiceGroups.filter((group) => isSideChoiceGroup(group.name)) : [];
   const selectedToppingIds = extras.filter((id) => toppingExtras.some((extra) => extra.id === id));
 
   function toppingChargeLabel(extra: ExtraOption, active: boolean) {
@@ -163,12 +163,12 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
             </div>
           ) : null}
 
-          {variant.choiceGroups.map((group) => {
-            const sideGroup = enhanceOffer && isSideChoiceGroup(group.name);
-            return (
+          {variant.choiceGroups
+            .filter((group) => !(enhanceOffer && isSideChoiceGroup(group.name)))
+            .map((group) => (
               <fieldset key={group.id} className="mt-5">
                 <legend className="text-sm font-semibold">{group.name}</legend>
-                {group.selectionType === "SELECT" && !sideGroup ? (
+                {group.selectionType === "SELECT" ? (
                   <select
                     className="mt-2 w-full border border-ink/15 bg-white px-3 py-3"
                     value={choices[group.id] ?? group.options[0]?.id ?? ""}
@@ -182,7 +182,7 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
                     ))}
                   </select>
                 ) : (
-                  <div className={`mt-2 grid gap-2 ${sideGroup ? "sm:grid-cols-2" : ""}`}>
+                  <div className="mt-2 grid gap-2">
                     {group.options.map((option) => {
                       const active = (choices[group.id] ?? "") === option.id;
                       return (
@@ -201,9 +201,9 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
                           />
                           <span className="min-w-0 flex-1">
                             <span className="block font-medium leading-snug">{option.label}</span>
-                            <span className="mt-1 block text-xs text-mute">
-                              {option.priceCents ? `+${formatEuro(option.priceCents)}` : enhanceOffer ? "Im Menüpreis enthalten" : "0,00 €"}
-                            </span>
+                            {option.priceCents ? (
+                              <span className="mt-1 block text-xs text-mute">+{formatEuro(option.priceCents)}</span>
+                            ) : null}
                           </span>
                           {active ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden /> : null}
                         </label>
@@ -212,8 +212,7 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
                   </div>
                 )}
               </fieldset>
-            );
-          })}
+            ))}
 
           {variant.extras.length > 0 ? (
             <div className="mt-6 space-y-5">
@@ -226,44 +225,55 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
                 ) : null}
               </div>
 
-              {enhanceOffer && (sideSelections.length > 0 || premiumExtras.length > 0) ? (
+              {enhanceOffer && (sideGroups.length > 0 || premiumExtras.length > 0) ? (
                 <div className="rounded-2xl border border-ink/10 bg-white/80 p-3 sm:p-4">
                   <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand">Deine Menü-Auswahl</p>
                   <p className="mt-1 text-xs text-mute">Wird einzeln ausgewiesen und zählt nicht zu den gratis Auflagen.</p>
-                  <ul className="mt-3 grid gap-2">
-                    {sideSelections.map((choice) => (
-                      <li
-                        key={choice.id}
-                        className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-brand/30 bg-cream/80 px-3 py-2 text-sm"
-                      >
-                        <span className="min-w-0">
-                          <span className="block text-[11px] uppercase tracking-[0.12em] text-mute">{choice.group}</span>
-                          <span className="font-medium">{choice.label}</span>
-                        </span>
-                        <span className="shrink-0 text-mute">{choice.priceCents ? formatEuro(choice.priceCents) : "Inkl."}</span>
-                      </li>
+                  <div className="mt-3 grid gap-3">
+                    {sideGroups.map((group) => (
+                      <fieldset key={group.id} className="grid gap-2">
+                        <legend className="text-[11px] font-semibold uppercase tracking-[0.12em] text-mute">{group.name}</legend>
+                        {group.options.map((option) => {
+                          const active = (choices[group.id] ?? "") === option.id;
+                          return (
+                            <label
+                              key={option.id}
+                              className={`flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2 text-sm transition ${
+                                active ? "border-brand bg-cream/80" : "border-ink/10 bg-white"
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-3">
+                                <input
+                                  type="radio"
+                                  name={group.id}
+                                  checked={active}
+                                  onChange={() => setChoices((current) => ({ ...current, [group.id]: option.id }))}
+                                />
+                                <span className="font-medium leading-snug">{option.label}</span>
+                              </span>
+                              <span className="shrink-0 text-mute">{formatEuro(option.priceCents)}</span>
+                            </label>
+                          );
+                        })}
+                      </fieldset>
                     ))}
                     {premiumExtras.map((extra) => {
                       const active = extras.includes(extra.id);
                       return (
-                        <li key={extra.id}>
-                          <button
-                            type="button"
-                            onClick={() => toggleExtra(extra.id)}
-                            className={`flex w-full min-h-11 items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-sm transition ${
-                              active ? "border-brand bg-cream/80" : "border-ink/10 bg-white"
-                            }`}
-                          >
-                            <span className="min-w-0">
-                              <span className="block text-[11px] uppercase tracking-[0.12em] text-mute">Extra</span>
-                              <span className="font-medium">{extra.name}</span>
-                            </span>
-                            <span className="shrink-0 text-mute">{formatEuro(extra.priceCents)}</span>
-                          </button>
-                        </li>
+                        <button
+                          key={extra.id}
+                          type="button"
+                          onClick={() => toggleExtra(extra.id)}
+                          className={`flex w-full min-h-11 items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-sm transition ${
+                            active ? "border-brand bg-cream/80" : "border-ink/10 bg-white"
+                          }`}
+                        >
+                          <span className="min-w-0 font-medium">{extra.name}</span>
+                          <span className="shrink-0 text-mute">{formatEuro(extra.priceCents)}</span>
+                        </button>
                       );
                     })}
-                  </ul>
+                  </div>
                 </div>
               ) : null}
 

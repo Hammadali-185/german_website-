@@ -21,8 +21,8 @@ const skus = ["220", "221", "223", "224", "225", "226", "227", "228"];
 
 async function main() {
   const result = await prisma.productVariant.updateMany({
-    where: { product: { sku: { in: skus } }, includedExtraCount: { not: 3 } },
-    data: { includedExtraCount: 3 },
+    where: { product: { sku: { in: skus } }, includedExtraCount: { not: 4 } },
+    data: { includedExtraCount: 4 },
   });
   console.log("db variants updated", result.count);
 }
