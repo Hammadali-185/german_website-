@@ -17,10 +17,12 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("content-type", "application/json");
     headers.set("x-csrf-token", await ensureCsrf());
   }
+  const { signal, ...rest } = init;
   const response = await fetch(`${publicApiBase()}${path}`, {
-    ...init,
+    ...rest,
     headers,
     credentials: "include",
+    signal,
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {

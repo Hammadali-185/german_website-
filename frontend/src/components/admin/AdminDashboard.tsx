@@ -70,9 +70,16 @@ export function AdminDashboard() {
     const groups: Record<string, boolean> = {};
     for (const group of adminNavGroups) groups[group.label] = true;
     setOpenGroups(groups);
-    api<{ user: AdminUser | null }>("/api/auth/me")
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    api<{ user: AdminUser | null }>("/api/auth/me", { signal: controller.signal })
       .then((result) => setUser(result.user && result.user.role === "ADMIN" ? result.user : null))
-      .catch(() => setUser(null));
+      .catch(() => setUser(null))
+      .finally(() => window.clearTimeout(timeout));
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeout);
+    };
   }, []);
 
   async function loadSettings() {
