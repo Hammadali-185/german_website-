@@ -22,15 +22,27 @@ const tabs: { id: Tab; label: string }[] = [
   { id: "extras", label: "Extras" },
 ];
 
-export function CatalogDesk() {
-  const [tab, setTab] = useState<Tab>("products");
+export function CatalogDesk({ initialTab = "products", showTabs = true }: { initialTab?: Tab; showTabs?: boolean }) {
+  const [tab, setTab] = useState<Tab>(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {tabs.map((item) => (
-          <button key={item.id} type="button" onClick={() => setTab(item.id)} className={`min-h-10 rounded-lg px-3 text-sm ${tab === item.id ? "bg-[#1C1F22] text-white" : "border border-neutral-200 bg-white"}`}>{item.label}</button>
-        ))}
-      </div>
+      {showTabs ? (
+        <div className="flex flex-wrap gap-2">
+          {tabs.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`min-h-10 rounded-xl px-3 text-sm ${tab === item.id ? "bg-forest text-cream" : "border border-forest/10 bg-white"}`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {tab === "products" ? <Products /> : null}
       {tab === "categories" ? <Categories /> : null}
       {tab === "variants" ? <Variants /> : null}

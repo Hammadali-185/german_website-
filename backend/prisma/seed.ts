@@ -236,8 +236,15 @@ async function main() {
     await prisma.variantExtra.createMany({ data: variantExtras.slice(index, index + 2000), skipDuplicates: true });
   }
 
-  await prisma.user.create({
-    data: {
+  await prisma.user.upsert({
+    where: { email: env.ADMIN_EMAIL.toLowerCase() },
+    update: {
+      passwordHash: await hashPassword(env.ADMIN_PASSWORD),
+      role: "ADMIN",
+      firstName: "Restaurant",
+      lastName: "Admin",
+    },
+    create: {
       email: env.ADMIN_EMAIL.toLowerCase(),
       passwordHash: await hashPassword(env.ADMIN_PASSWORD),
       firstName: "Restaurant",

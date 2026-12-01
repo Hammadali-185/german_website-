@@ -3,7 +3,8 @@ import { hashToken, newToken } from "../utils/password.js";
 
 export async function issueTicket(userId: string) {
   const token = newToken();
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  // Long enough for reconnects; clients also refresh the ticket on each Socket.IO auth handshake.
+  const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000);
   await prisma.realtimeTicket.create({
     data: { tokenHash: hashToken(token), userId, expiresAt },
   });

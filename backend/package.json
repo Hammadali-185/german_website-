@@ -10,6 +10,7 @@
     "generate": "prisma generate",
     "migrate": "prisma migrate dev",
     "seed": "tsx prisma/seed.ts",
+    "reset-admin": "node ./scripts/reset-admin.mjs",
     "test": "vitest run"
   },
   "dependencies": {

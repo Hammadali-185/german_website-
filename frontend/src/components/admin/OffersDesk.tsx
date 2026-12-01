@@ -10,7 +10,7 @@ type Product = {
 };
 type Announcement = { slug?: string; title: string; body: string; active: boolean; phoneOnly: boolean; minimumOrderCents: number | null };
 
-export function OffersDesk() {
+export function OffersDesk({ refreshKey = 0 }: { refreshKey?: number }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
   const [error, setError] = useState("");
@@ -27,7 +27,7 @@ export function OffersDesk() {
       setAnnouncement(restaurant.announcement);
     }).catch((caught) => { if (!cancelled) setError(caught instanceof Error ? caught.message : "Angebote konnten nicht geladen werden."); });
     return () => { cancelled = true; };
-  }, [tick]);
+  }, [tick, refreshKey]);
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">

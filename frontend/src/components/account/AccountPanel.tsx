@@ -33,17 +33,20 @@ export function AccountPanel() {
     let stopped = false;
     let socket: LiveSocket | null = null;
     const current = user;
-    api<{ token: string }>("/api/realtime/ticket", { method: "POST", body: "{}" })
-      .then((ticket) => {
-        if (stopped) return;
-        socket = openSocket({ ticket: ticket.token });
-        socket.on("connect", () => void load(current));
-        socket.on("order:status", (event: { eventId: string; orderId: string; status: string }) => {
-          if (!rememberEvent(seenEvents.current, event.eventId)) return;
-          setOrders((orders) => orders.map((order) => (order.id === event.orderId ? { ...order, status: event.status } : order)));
-        });
-      })
-      .catch(() => undefined);
+    socket = openSocket({
+      getAuth: async () => {
+        const ticket = await api<{ token: string }>("/api/realtime/ticket", { method: "POST", body: "{}" });
+        return { ticket: ticket.token };
+      },
+    });
+    socket.on("connect", () => {
+      if (!stopped) void load(current);
+    });
+    socket.on("order:status", (event: { eventId: string; orderId: string; status: string }) => {
+      if (stopped) return;
+      if (!rememberEvent(seenEvents.current, event.eventId)) return;
+      setOrders((orders) => orders.map((order) => (order.id === event.orderId ? { ...order, status: event.status } : order)));
+    });
     return () => {
       stopped = true;
       socket?.disconnect();

@@ -3,68 +3,26 @@
 import { api } from "@/lib/api";
 import { openSocket, rememberEvent, type LiveSocket } from "@/lib/realtime";
 import { createLiveFallback } from "@pizzablitz/shared";
-import {
-  BarChart3,
-  Cable,
-  ChefHat,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  PanelLeft,
-  Puzzle,
-  Settings,
-  ShoppingBag,
-  Ticket,
-  Truck,
-  Users,
-  X,
-} from "lucide-react";
+import { LogOut, Menu, PanelLeft, Store, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { DashboardHome } from "./DashboardHome";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { adminNavGroups, findAdminNavItem, type AdminSection } from "./adminNav";
+import { AdminPlaceholder } from "./AdminPlaceholder";
 import { CatalogDesk } from "./CatalogDesk";
+import { ContactDesk } from "./ContactDesk";
 import { CouponDesk } from "./CouponDesk";
 import { CustomerDesk } from "./CustomerDesk";
+import { DashboardHome } from "./DashboardHome";
+import { AreasPanel, HoursPanel, SettingsPanel } from "./ExistingPanels";
 import { OffersDesk } from "./OffersDesk";
-import { ReportsDesk } from "./ReportsDesk";
-import { SettingsPanel } from "./ExistingPanels";
-import { StatusDesk } from "./StatusDesk";
 import { OrderDesk } from "./OrderDesk";
+import { ReportsDesk } from "./ReportsDesk";
+import { StatusDesk } from "./StatusDesk";
 
 type AdminUser = { id: string; email: string; firstName: string; lastName: string; role: string };
-type Section = "dashboard" | "orders" | "deliveries" | "catalog" | "customers" | "reports" | "coupons" | "offers" | "extensions" | "connections" | "settings";
 type Area = Parameters<typeof SettingsPanel>[0]["areas"][number];
 type Hour = Parameters<typeof SettingsPanel>[0]["hours"][number];
 type Promotion = Parameters<typeof SettingsPanel>[0]["promotion"];
-
-const groups: { label: string; items: { id: Section; label: string; icon: typeof LayoutDashboard; ready: boolean }[] }[] = [
-  {
-    label: "Hauptmenü",
-    items: [
-      { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, ready: true },
-      { id: "orders", label: "Bestellungen", icon: ShoppingBag, ready: true },
-      { id: "deliveries", label: "Lieferungen", icon: Truck, ready: true },
-      { id: "catalog", label: "Katalog", icon: ChefHat, ready: true },
-      { id: "customers", label: "Kunden", icon: Users, ready: true },
-      { id: "reports", label: "Berichte", icon: BarChart3, ready: true },
-    ],
-  },
-  {
-    label: "Marketing",
-    items: [
-      { id: "coupons", label: "Gutscheine", icon: Ticket, ready: true },
-      { id: "offers", label: "Angebote", icon: ShoppingBag, ready: true },
-    ],
-  },
-  {
-    label: "Systemverwaltung",
-    items: [
-      { id: "extensions", label: "Erweiterungen", icon: Puzzle, ready: true },
-      { id: "connections", label: "Verbindungen", icon: Cable, ready: true },
-      { id: "settings", label: "Einstellungen", icon: Settings, ready: true },
-    ],
-  },
-];
 
 function beep() {
   const context = new AudioContext();
@@ -79,11 +37,16 @@ function beep() {
   oscillator.onended = () => void context.close();
 }
 
+function needsSettings(section: AdminSection) {
+  return section === "system-settings" || section === "catalog-areas" || section === "catalog-hours";
+}
+
 export function AdminDashboard() {
   const [user, setUser] = useState<AdminUser | null | undefined>(undefined);
-  const [section, setSection] = useState<Section>("dashboard");
+  const [section, setSection] = useState<AdminSection>("dashboard");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
   const [areas, setAreas] = useState<Area[]>([]);
   const [hours, setHours] = useState<Hour[]>([]);
@@ -99,9 +62,14 @@ export function AdminDashboard() {
   const seenEvents = useRef(new Set<string>());
   const socketGeneration = useRef(0);
 
+  const activeItem = useMemo(() => findAdminNavItem(section), [section]);
+
   useEffect(() => {
     setSound(window.localStorage.getItem("pb-order-sound") === "1");
     setCollapsed(window.localStorage.getItem("pb-admin-sidebar") === "1");
+    const groups: Record<string, boolean> = {};
+    for (const group of adminNavGroups) groups[group.label] = true;
+    setOpenGroups(groups);
     api<{ user: AdminUser | null }>("/api/auth/me")
       .then((result) => setUser(result.user && result.user.role === "ADMIN" ? result.user : null))
       .catch(() => setUser(null));
@@ -125,7 +93,7 @@ export function AdminDashboard() {
   useEffect(() => {
     if (!user) return;
     setError("");
-    const task = section === "settings" ? loadSettings() : Promise.resolve();
+    const task = needsSettings(section) ? loadSettings() : Promise.resolve();
     task.catch((caught) => setError(caught instanceof Error ? caught.message : "Admin-Daten konnten nicht geladen werden."));
   }, [section, user]);
 
@@ -133,97 +101,162 @@ export function AdminDashboard() {
     if (!user) return;
     const generation = socketGeneration.current + 1;
     socketGeneration.current = generation;
-    let stopped = false;
-    let socket: LiveSocket | null = null;
-    const fallback = createLiveFallback(20000, () => setRefreshKey((value) => value + 1));
-    api<{ token: string }>("/api/realtime/ticket", { method: "POST", body: "{}" })
-      .then((ticket) => {
-        if (stopped || generation !== socketGeneration.current) return;
-        socket = openSocket({ ticket: ticket.token });
-        socket.on("connect", () => {
-          setLive(true);
-          fallback.connected();
-          setRefreshKey((value) => value + 1);
-          socket?.emit("admin:join");
-        });
-        socket.on("disconnect", () => { setLive(false); fallback.disconnected(); });
-        socket.on("connect_error", () => { setLive(false); fallback.disconnected(); });
-        socket.on("order:new", (event: { eventId: string; order: { id: string } }) => {
-          if (!rememberEvent(seenEvents.current, event.eventId)) return;
-          setFreshIds((current) => current.includes(event.order.id) ? current : [event.order.id, ...current].slice(0, 30));
-          setRefreshKey((value) => value + 1);
-          if (window.localStorage.getItem("pb-order-sound") === "1") beep();
-        });
-        socket.on("order:status", (event: { eventId: string }) => {
-          if (!rememberEvent(seenEvents.current, event.eventId)) return;
-          setRefreshKey((value) => value + 1);
-        });
-        socket.on("order:payment", (event: { eventId: string }) => {
-          if (!rememberEvent(seenEvents.current, event.eventId)) return;
-          setRefreshKey((value) => value + 1);
-        });
-      })
-      .catch(() => { if (!stopped) fallback.disconnected(); });
+    // Poll while offline so kitchen boards stay usable if Socket.IO drops in production.
+    const fallback = createLiveFallback(8000, () => setRefreshKey((value) => value + 1));
+
+    function bump() {
+      setRefreshKey((value) => value + 1);
+    }
+
+    const socket: LiveSocket = openSocket({
+      getAuth: async () => {
+        const ticket = await api<{ token: string }>("/api/realtime/ticket", { method: "POST", body: "{}" });
+        return { ticket: ticket.token };
+      },
+    });
+
+    socket.on("connect", () => {
+      if (generation !== socketGeneration.current) return;
+      setLive(true);
+      fallback.connected();
+      bump();
+      socket.emit("admin:join");
+    });
+    socket.on("disconnect", () => {
+      if (generation !== socketGeneration.current) return;
+      setLive(false);
+      fallback.disconnected();
+    });
+    socket.on("connect_error", () => {
+      if (generation !== socketGeneration.current) return;
+      setLive(false);
+      fallback.disconnected();
+    });
+    socket.on("order:new", (event: { eventId: string; order: { id: string } }) => {
+      if (generation !== socketGeneration.current) return;
+      if (!rememberEvent(seenEvents.current, event.eventId)) return;
+      setFreshIds((current) => (current.includes(event.order.id) ? current : [event.order.id, ...current].slice(0, 30)));
+      bump();
+      if (window.localStorage.getItem("pb-order-sound") === "1") beep();
+    });
+    socket.on("order:status", (event: { eventId: string }) => {
+      if (generation !== socketGeneration.current) return;
+      if (!rememberEvent(seenEvents.current, event.eventId)) return;
+      bump();
+    });
+    socket.on("order:payment", (event: { eventId: string }) => {
+      if (generation !== socketGeneration.current) return;
+      if (!rememberEvent(seenEvents.current, event.eventId)) return;
+      bump();
+    });
+
+    function onVisibility() {
+      if (document.visibilityState !== "visible") return;
+      bump();
+      if (!socket.connected) socket.connect();
+    }
+    function onOnline() {
+      bump();
+      if (!socket.connected) socket.connect();
+    }
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+
     return () => {
-      stopped = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
       fallback.stop();
-      socket?.disconnect();
+      socket.disconnect();
     };
   }, [user]);
 
-  if (user === undefined) return <div className="grid min-h-screen place-items-center bg-[#F4F5F7] text-sm text-neutral-500">Anmeldung wird geprüft…</div>;
+  if (user === undefined) {
+    return <div className="grid min-h-screen place-items-center bg-paper text-sm text-mute">Anmeldung wird geprüft…</div>;
+  }
   if (!user) {
     return (
-      <div className="grid min-h-screen place-items-center bg-[#F4F5F7] px-4">
-        <div className="rounded-xl border border-neutral-200 bg-white p-6 shadow-sm">
+      <div className="grid min-h-screen place-items-center bg-paper px-4">
+        <div className="rounded-2xl border border-forest/10 bg-white p-6 shadow-[0_12px_40px_rgba(16,36,28,0.06)]">
           <p>Dieser Bereich ist nur für die Verwaltung.</p>
-          <Link href="/login" className="mt-4 inline-block text-[#C8102E]">Anmelden</Link>
+          <Link href="/login" className="mt-4 inline-block text-brand">Anmelden</Link>
         </div>
       </div>
     );
   }
 
+  function go(id: AdminSection) {
+    setSection(id);
+    setMobileOpen(false);
+  }
+
   const sidebar = (
     <div className="flex h-full flex-col">
-      <div className={`flex items-center gap-3 px-4 py-5 ${collapsed ? "justify-center" : ""}`}>
-        <img src="/images/original/logo.png" alt="" className="h-9 w-9 object-contain" />
-        {collapsed ? null : <span className="font-display text-xl leading-none text-white">Pizza Blitz</span>}
-      </div>
-      <nav className="flex-1 space-y-5 overflow-y-auto px-2 pb-4">
-        {groups.map((group) => (
-          <div key={group.label}>
-            {collapsed ? null : <p className="px-3 pb-2 text-[11px] uppercase tracking-[0.16em] text-white/40">{group.label}</p>}
-            <div className="grid gap-1">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = section === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={item.label}
-                    onClick={() => { setSection(item.id); setMobileOpen(false); }}
-                    className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-sm transition ${active ? "bg-[#C8102E] text-white" : "text-white/75 hover:bg-white/10"} ${collapsed ? "justify-center" : ""}`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    {collapsed ? null : <span>{item.label}</span>}
-                  </button>
-                );
-              })}
-            </div>
+      <div className={`flex items-center gap-3 border-b border-white/10 px-4 py-5 ${collapsed ? "justify-center" : ""}`}>
+        <img src="/images/original/logo.png" alt="" className="h-10 w-10 rounded-full bg-white/10 object-contain p-1" />
+        {collapsed ? null : (
+          <div>
+            <p className="font-display text-xl leading-none text-cream">Pizza Blitz</p>
+            <p className="mt-1 text-[11px] uppercase tracking-[0.14em] text-cream/45">Admin</p>
           </div>
-        ))}
+        )}
+      </div>
+      <nav className="flex-1 space-y-3 overflow-y-auto px-2 py-4">
+        {adminNavGroups.map((group) => {
+          const open = openGroups[group.label] ?? true;
+          return (
+            <div key={group.label}>
+              {collapsed ? null : (
+                <button
+                  type="button"
+                  className="flex w-full items-center justify-between px-3 pb-2 text-[11px] uppercase tracking-[0.16em] text-cream/40"
+                  onClick={() => setOpenGroups((current) => ({ ...current, [group.label]: !open }))}
+                >
+                  <span>{group.label}</span>
+                  <span>{open ? "−" : "+"}</span>
+                </button>
+              )}
+              {collapsed || open ? (
+                <div className="grid gap-1">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = section === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        title={item.label}
+                        onClick={() => go(item.id)}
+                        className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-left text-sm transition ${
+                          active ? "bg-brand text-white shadow-sm" : "text-cream/75 hover:bg-white/10"
+                        } ${collapsed ? "justify-center" : ""}`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        {collapsed ? null : (
+                          <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                            <span className="truncate">{item.label}</span>
+                            {!item.ready ? <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] uppercase tracking-[0.08em] text-cream/55">Folgt</span> : null}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
       </nav>
       <div className="border-t border-white/10 p-3">
         {collapsed ? null : (
           <div className="px-2 pb-3">
-            <p className="truncate text-sm text-white">{user.firstName} {user.lastName}</p>
-            <p className="truncate text-xs text-white/50">{user.email}</p>
+            <p className="truncate text-sm text-cream">{user.firstName} {user.lastName}</p>
+            <p className="truncate text-xs text-cream/50">{user.email}</p>
           </div>
         )}
         <button
           type="button"
-          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg px-3 text-sm text-white/80 hover:bg-white/10"
+          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-3 text-sm text-cream/80 hover:bg-white/10"
           onClick={() => void api("/api/auth/logout", { method: "POST" }).then(() => { window.location.href = "/login"; })}
         >
           <LogOut className="h-4 w-4" />
@@ -234,22 +267,22 @@ export function AdminDashboard() {
   );
 
   return (
-    <div className="min-h-screen bg-[#F4F5F7] text-[#1C1F22]">
-      <aside className={`fixed inset-y-0 left-0 z-40 hidden bg-[#1C1F22] transition-[width] lg:block ${collapsed ? "w-[4.5rem]" : "w-64"}`}>{sidebar}</aside>
+    <div className="min-h-screen bg-[radial-gradient(900px_420px_at_0%_-10%,rgba(14,122,95,0.10),transparent_60%),#E7F0EB] text-ink">
+      <aside className={`fixed inset-y-0 left-0 z-40 hidden bg-forest transition-[width] lg:block ${collapsed ? "w-[4.5rem]" : "w-72"}`}>{sidebar}</aside>
       {mobileOpen ? (
         <div className="fixed inset-0 z-40 lg:hidden">
           <button type="button" aria-label="Menü schließen" className="absolute inset-0 bg-black/40" onClick={() => setMobileOpen(false)} />
-          <aside className="relative h-full w-72 bg-[#1C1F22]">{sidebar}</aside>
+          <aside className="relative h-full w-80 bg-forest">{sidebar}</aside>
         </div>
       ) : null}
-      <div className={collapsed ? "lg:pl-[4.5rem]" : "lg:pl-64"}>
-        <header className="sticky top-0 z-30 flex min-h-16 items-center gap-3 border-b border-neutral-200 bg-white/95 px-4 backdrop-blur">
-          <button type="button" className="grid h-10 w-10 place-items-center rounded-lg border border-neutral-200 lg:hidden" aria-label="Menü" onClick={() => setMobileOpen(true)}>
+      <div className={collapsed ? "lg:pl-[4.5rem]" : "lg:pl-72"}>
+        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-3 border-b border-forest/10 bg-cream/90 px-4 backdrop-blur">
+          <button type="button" className="grid h-10 w-10 place-items-center rounded-xl border border-forest/10 bg-white lg:hidden" aria-label="Menü" onClick={() => setMobileOpen(true)}>
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
           <button
             type="button"
-            className="hidden h-10 w-10 place-items-center rounded-lg border border-neutral-200 lg:grid"
+            className="hidden h-10 w-10 place-items-center rounded-xl border border-forest/10 bg-white lg:grid"
             aria-label="Seitenleiste einklappen"
             onClick={() => {
               setCollapsed((value) => {
@@ -260,33 +293,64 @@ export function AdminDashboard() {
           >
             <PanelLeft className="h-4 w-4" />
           </button>
-          <p className="text-sm text-neutral-500">{groups.flatMap((group) => group.items).find((item) => item.id === section)?.label}</p>
-          <label className="ml-auto flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={sound}
-              onChange={(event) => {
-                setSound(event.target.checked);
-                window.localStorage.setItem("pb-order-sound", event.target.checked ? "1" : "0");
-              }}
-            />
-            Ton
-          </label>
-          <span className={`text-xs ${live ? "text-emerald-700" : "text-neutral-400"}`}>{live ? "Live" : "Getrennt"}</span>
+          <div>
+            <p className="text-sm font-medium">{activeItem?.label}</p>
+            <p className="text-xs text-mute">Angemeldet als {user.firstName} {user.lastName}</p>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 rounded-full border border-forest/10 bg-white px-3 py-2 text-sm">
+              <input
+                type="checkbox"
+                checked={sound}
+                onChange={(event) => {
+                  setSound(event.target.checked);
+                  window.localStorage.setItem("pb-order-sound", event.target.checked ? "1" : "0");
+                }}
+              />
+              Ton
+            </label>
+            <span className={`rounded-full px-3 py-2 text-xs font-medium ${live ? "bg-brand/15 text-brand-deep" : "bg-white text-mute"}`}>
+              {live ? "Live" : "Getrennt"}
+            </span>
+            <Link href="/" className="inline-flex min-h-10 items-center gap-2 rounded-full border border-forest/10 bg-white px-3 text-sm">
+              <Store className="h-4 w-4" />
+              Zum Shop
+            </Link>
+          </div>
         </header>
         <main className="px-4 py-6 sm:px-6">
-          {error ? <p className="mb-4 rounded-xl bg-white p-4 text-sm text-[#C8102E]">{error}</p> : null}
+          {error ? <p className="mb-4 rounded-2xl border border-brand/20 bg-white p-4 text-sm text-brand">{error}</p> : null}
           {section === "dashboard" ? <DashboardHome refreshKey={refreshKey} live={live} /> : null}
-          {section === "orders" ? <OrderDesk mode="orders" refreshKey={refreshKey} freshIds={freshIds} /> : null}
-          {section === "deliveries" ? <OrderDesk mode="deliveries" refreshKey={refreshKey} freshIds={freshIds} /> : null}
-          {section === "catalog" ? <CatalogDesk /> : null}
-          {section === "customers" ? <CustomerDesk /> : null}
+          {section === "sales-orders" ? <OrderDesk mode="orders" refreshKey={refreshKey} freshIds={freshIds} /> : null}
+          {section === "sales-deliveries" ? <OrderDesk mode="deliveries" refreshKey={refreshKey} freshIds={freshIds} /> : null}
+          {section === "catalog-products" ? <CatalogDesk initialTab="products" showTabs={false} /> : null}
+          {section === "catalog-categories" ? <CatalogDesk initialTab="categories" showTabs={false} /> : null}
+          {section === "catalog-variants" ? <CatalogDesk initialTab="variants" showTabs={false} /> : null}
+          {section === "catalog-extras" ? <CatalogDesk initialTab="extras" showTabs={false} /> : null}
+          {section === "customers" ? <CustomerDesk refreshKey={refreshKey} /> : null}
           {section === "reports" ? <ReportsDesk refreshKey={refreshKey} /> : null}
-          {section === "coupons" ? <CouponDesk /> : null}
-          {section === "offers" ? <OffersDesk /> : null}
-          {section === "extensions" ? <StatusDesk mode="extensions" /> : null}
-          {section === "connections" ? <StatusDesk mode="connections" /> : null}
-          {section === "settings" ? (
+          {section === "coupons" ? <CouponDesk refreshKey={refreshKey} /> : null}
+          {section === "offers" ? <OffersDesk refreshKey={refreshKey} /> : null}
+          {section === "extensions-modules" ? <StatusDesk mode="extensions" /> : null}
+          {section === "extensions-payments" ? <StatusDesk mode="connections" /> : null}
+          {section === "system-contact" ? <ContactDesk refreshKey={refreshKey} /> : null}
+          {section === "catalog-areas" ? <AreasPanel areas={areas} /> : null}
+          {section === "catalog-hours" ? (
+            <HoursPanel
+              hours={hours}
+              holidayMode={holidayMode}
+              pickupMinimum={pickupMinimum}
+              preparationMinutes={preparationMinutes}
+              deliveryMinutesPerKm={deliveryMinutesPerKm}
+              onHoliday={setHolidayMode}
+              onPickup={setPickupMinimum}
+              onPreparation={setPreparationMinutes}
+              onTravel={setDeliveryMinutesPerKm}
+              onSaveRestaurant={() => api("/api/admin/restaurant", { method: "PATCH", body: JSON.stringify({ holidayMode, pickupMinimumCents: pickupMinimum, preparationMinutes, deliveryMinutesPerKm }) })}
+              showRestaurantFields={false}
+            />
+          ) : null}
+          {section === "system-settings" ? (
             <SettingsPanel
               hours={hours}
               areas={areas}
@@ -302,12 +366,7 @@ export function AdminDashboard() {
               onSaveRestaurant={() => api("/api/admin/restaurant", { method: "PATCH", body: JSON.stringify({ holidayMode, pickupMinimumCents: pickupMinimum, preparationMinutes, deliveryMinutesPerKm }) })}
             />
           ) : null}
-          {section !== "dashboard" && section !== "orders" && section !== "deliveries" && section !== "catalog" && section !== "customers" && section !== "reports" && section !== "coupons" && section !== "offers" && section !== "extensions" && section !== "connections" && section !== "settings" ? (
-            <section className="rounded-xl border border-neutral-200 bg-white p-6 shadow-sm">
-              <h1 className="font-display text-3xl">{groups.flatMap((group) => group.items).find((item) => item.id === section)?.label}</h1>
-              <p className="mt-3 max-w-xl text-sm text-neutral-600">Dieser Bereich ist noch nicht freigeschaltet. Es werden keine Beispieldaten angezeigt.</p>
-            </section>
-          ) : null}
+          {!activeItem?.ready ? <AdminPlaceholder section={section} /> : null}
         </main>
       </div>
     </div>

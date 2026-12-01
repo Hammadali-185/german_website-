@@ -20,7 +20,7 @@ type Customer = {
 type HistoryOrder = { id: string; orderCode: string; status: string; fulfillment: string; totalCents: number; createdAt: string };
 type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
 
-export function CustomerDesk() {
+export function CustomerDesk({ refreshKey = 0 }: { refreshKey?: number }) {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState("latest");
   const [page, setPage] = useState(1);
@@ -37,7 +37,7 @@ export function CustomerDesk() {
       .then((next) => { if (!cancelled) setData(next); })
       .catch((caught) => { if (!cancelled) setError(caught instanceof Error ? caught.message : "Kunden konnten nicht geladen werden."); });
     return () => { cancelled = true; };
-  }, [q, sort, page]);
+  }, [q, sort, page, refreshKey]);
 
   useEffect(() => {
     if (!selected) { setHistory(null); return; }
@@ -46,7 +46,7 @@ export function CustomerDesk() {
       .then((next) => { if (!cancelled) setHistory(next); })
       .catch(() => { if (!cancelled) setHistory(null); });
     return () => { cancelled = true; };
-  }, [selected]);
+  }, [selected, refreshKey]);
 
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / (data?.pageSize ?? 20)));
   return (

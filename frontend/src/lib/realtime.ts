@@ -7,12 +7,26 @@ export function socketUrl() {
   return publicSocketUrl();
 }
 
-export function openSocket(auth: { ticket?: string; trackingToken?: string }) {
+type StaticAuth = { ticket?: string; trackingToken?: string };
+type DynamicAuth = { getAuth: () => Promise<StaticAuth> };
+
+export function openSocket(auth: StaticAuth | DynamicAuth) {
   return io(socketUrl(), {
-    auth,
+    auth:
+      "getAuth" in auth
+        ? (callback) => {
+            void auth
+              .getAuth()
+              .then((payload) => callback(payload))
+              .catch(() => callback({}));
+          }
+        : auth,
     withCredentials: true,
     reconnection: true,
     reconnectionAttempts: Infinity,
+    reconnectionDelay: 800,
+    reconnectionDelayMax: 8000,
+    timeout: 12000,
     transports: ["websocket", "polling"],
   });
 }

@@ -7,13 +7,22 @@ export function publicApiBase(value = process.env.NEXT_PUBLIC_API_URL) {
   return cleaned.replace(/\/$/, "");
 }
 
-export function publicSocketUrl(value = process.env.NEXT_PUBLIC_SOCKET_URL) {
+export function publicSocketUrl(
+  value = process.env.NEXT_PUBLIC_SOCKET_URL,
+  apiValue = process.env.NEXT_PUBLIC_API_URL,
+) {
   const cleaned = value?.trim() ?? "";
-  if (!cleaned || PLACEHOLDERS.has(cleaned.toLowerCase())) {
-    if (typeof window !== "undefined" && window.location.hostname !== "localhost") return window.location.origin;
-    return "http://localhost:4000";
+  if (cleaned && !PLACEHOLDERS.has(cleaned.toLowerCase())) return cleaned.replace(/\/$/, "");
+
+  // Prefer the public API host for sockets when the site itself is only a frontend (e.g. Vercel).
+  const api = publicApiBase(apiValue);
+  if (api) return api;
+
+  if (typeof window !== "undefined" && window.location.hostname !== "localhost") {
+    // Same-origin only works when the API (and Socket.IO) is hosted with the site.
+    return window.location.origin;
   }
-  return cleaned.replace(/\/$/, "");
+  return "http://localhost:4000";
 }
 
 export function backendOrigin(value = process.env.BACKEND_URL) {
