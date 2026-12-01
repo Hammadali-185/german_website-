@@ -1,6 +1,7 @@
 import "../src/config/load-env.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { resolveProductImage } from "@pizzablitz/shared";
 import { prisma } from "../src/database/prisma.js";
 import { env } from "../src/config/env.js";
 import { hashPassword } from "../src/utils/password.js";
@@ -190,6 +191,13 @@ async function main() {
         allergenCodes: product.allergenCodes ?? "",
         available: true,
         isOffer: product.isOffer,
+        image: resolveProductImage({
+          sku: product.sku,
+          name: product.name,
+          description: product.description,
+          categorySlug: product.categorySlug,
+          isOffer: product.isOffer,
+        }),
         sortOrder: sort,
         sourceProductId: prepared.find((variant) => variant.sourceProductId)?.sourceProductId ?? null,
         categoryId: category,

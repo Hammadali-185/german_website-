@@ -8,6 +8,7 @@ export function cleanImageUrl(value: string | null | undefined) {
   if (value == null || value.trim() === "") return null;
   const trimmed = value.trim();
   if (trimmed.length > 500) throw new HttpError(400, "Die Bildadresse ist zu lang.", "IMAGE");
+  if (trimmed.startsWith("/images/")) return trimmed;
   let url: URL;
   try {
     url = new URL(trimmed);

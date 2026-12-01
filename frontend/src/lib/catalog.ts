@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { isRestaurantOpen, type OpeningHour } from "@pizzablitz/shared";
+import { isRestaurantOpen, resolveProductImage, type OpeningHour } from "@pizzablitz/shared";
 import type { Category, Product, Restaurant, SiteContent, Variant } from "@/types/catalog";
 
 import { backendOrigin } from "./public-url";
@@ -8,21 +8,19 @@ import { backendOrigin } from "./public-url";
 const backend = backendOrigin();
 const dataDir = path.join(process.cwd(), "..", "data");
 
-const offerImages: Record<string, string> = {
-  "220": "/images/offers/220.jpg",
-  "221": "/images/offers/221.jpg",
-  "222": "/images/offers/222.jpg",
-  "223": "/images/offers/223.jpg",
-  "224": "/images/offers/224.jpg",
-  "225": "/images/offers/225.jpg",
-  "226": "/images/offers/226.jpg",
-  "227": "/images/offers/227.jpg",
-  "228": "/images/offers/228.jpg",
-};
-
-function withOfferImage<T extends { sku: string; isOffer: boolean; image: string | null }>(product: T): T {
-  if (!product.isOffer) return product;
-  return { ...product, image: offerImages[product.sku] ?? product.image };
+function withResolvedImage<T extends { sku: string; name: string; description?: string; isOffer: boolean; image: string | null; category: { slug: string } }>(product: T): T {
+  return {
+    ...product,
+    image:
+      resolveProductImage({
+        sku: product.sku,
+        name: product.name,
+        description: product.description ?? "",
+        categorySlug: product.category.slug,
+        isOffer: product.isOffer,
+        storedImage: product.image,
+      }) ?? product.image,
+  };
 }
 
 async function readJson<T>(name: string): Promise<T> {
@@ -88,7 +86,14 @@ function fromFileProduct(product: {
     allergenCodes: product.allergenCodes ?? "",
     available: true,
     isOffer: product.isOffer,
-    image: product.isOffer ? (offerImages[product.sku] ?? category?.image ?? null) : (category?.image ?? null),
+    image:
+      resolveProductImage({
+        sku: product.sku,
+        name: product.name,
+        description: product.description,
+        categorySlug: product.categorySlug,
+        isOffer: product.isOffer,
+      }) ?? category?.image ?? null,
     category: { slug: product.categorySlug, name: category?.name ?? product.categorySlug },
     fromPriceCents: Math.min(...variants.map((variant) => variant.priceCents)),
     customizable: variants.length > 1 || variants.some((variant) => variant.choiceGroups.length > 0 || variant.extras.length > 0),
@@ -127,7 +132,7 @@ export async function loadSite(): Promise<SiteContent> {
         source: "api",
         restaurant: withOpen(restaurant),
         categories,
-        products: products.map(withOfferImage),
+        products: products.map(withResolvedImage),
       };
     }
   } catch {

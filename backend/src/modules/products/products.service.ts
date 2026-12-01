@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { resolveProductImage } from "@pizzablitz/shared";
 import { prisma } from "../../database/prisma.js";
 import { HttpError } from "../../utils/http.js";
 
@@ -69,7 +70,15 @@ export function toDetail(product: DetailProduct) {
     allergenCodes: product.allergenCodes,
     available: product.available,
     isOffer: product.isOffer,
-    image: product.category.image,
+    image:
+      resolveProductImage({
+        sku: product.sku,
+        name: product.name,
+        description: product.description,
+        categorySlug: product.category.slug,
+        isOffer: product.isOffer,
+        storedImage: product.image,
+      }) ?? product.category.image,
     category: { id: product.category.id, slug: product.category.slug, name: product.category.name },
     fromPriceCents: fromPrice(variants.map((variant) => variant.priceCents)),
     variants,
@@ -94,7 +103,15 @@ export function toListItem(product: ListProduct) {
     allergenCodes: product.allergenCodes,
     available: product.available,
     isOffer: product.isOffer,
-    image: product.category.image,
+    image:
+      resolveProductImage({
+        sku: product.sku,
+        name: product.name,
+        description: product.description,
+        categorySlug: product.category.slug,
+        isOffer: product.isOffer,
+        storedImage: product.image,
+      }) ?? product.category.image,
     category: { id: product.category.id, slug: product.category.slug, name: product.category.name },
     fromPriceCents: fromPrice(variants.map((variant) => variant.priceCents)),
     customizable: variants.length > 1 || variants.some((variant) => variant.choiceGroupCount > 0 || variant.extraCount > 0),
