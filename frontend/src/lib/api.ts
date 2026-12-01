@@ -1,6 +1,21 @@
 import { publicApiBase } from "./public-url";
 
 let csrfToken = "";
+let warming: Promise<void> | null = null;
+
+/** Fire-and-forget ping so a sleeping Render API starts before login/admin. */
+export function warmApi() {
+  if (warming) return warming;
+  warming = fetch(`${publicApiBase()}/api/health`, { credentials: "omit", cache: "no-store" })
+    .then(() => undefined)
+    .catch(() => undefined)
+    .finally(() => {
+      window.setTimeout(() => {
+        warming = null;
+      }, 60_000);
+    });
+  return warming;
+}
 
 export async function ensureCsrf() {
   if (csrfToken) return csrfToken;

@@ -22,12 +22,13 @@ export function createApp() {
   app.use(cors({ origin: clientOrigins, credentials: true }));
   app.use(express.json({ limit: "750kb" }));
   app.use(cookieParser());
-  app.use(ensureCsrf);
-  app.use(requireCsrf);
-  app.use(loadUser);
+  // No DB / auth — used to wake a cold Render instance quickly.
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
   });
+  app.use(ensureCsrf);
+  app.use(requireCsrf);
+  app.use(loadUser);
   app.use("/api", productRouter);
   app.use("/api", restaurantRouter);
   app.use("/api", deliveryRouter);

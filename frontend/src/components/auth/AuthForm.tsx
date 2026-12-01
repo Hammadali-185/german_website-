@@ -1,20 +1,28 @@
 "use client";
 
-import { api } from "@/lib/api";
+import { api, warmApi } from "@/lib/api";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+
+type AuthUser = { role: string };
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
   const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    void warmApi();
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     setError("");
+    setPending(true);
     try {
-      await api(mode === "login" ? "/api/auth/login" : "/api/auth/register", {
+      const result = await api<{ user: AuthUser }>(mode === "login" ? "/api/auth/login" : "/api/auth/register", {
         method: "POST",
         body: JSON.stringify({
           email: data.get("email"),
@@ -24,10 +32,11 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           phone: data.get("phone") ?? "",
         }),
       });
-      router.push("/account");
+      router.push(result.user.role === "ADMIN" ? "/admin" : "/account");
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Anmeldung fehlgeschlagen.");
+      setPending(false);
     }
   }
 
@@ -44,7 +53,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       <input name="email" type="email" required placeholder="E-Mail" className="border border-ink/15 px-3 py-3" />
       <input name="password" type="password" required minLength={8} placeholder="Passwort" className="border border-ink/15 px-3 py-3" />
       {error ? <p className="text-sm text-brand">{error}</p> : null}
-      <button className="bg-brand px-4 py-3 text-sm font-semibold text-white">{mode === "login" ? "Anmelden" : "Registrieren"}</button>
+      <button disabled={pending} className="bg-brand px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">
+        {pending ? "Bitte warten…" : mode === "login" ? "Anmelden" : "Registrieren"}
+      </button>
       <Link href={mode === "login" ? "/register" : "/login"} className="text-sm text-mute">
         {mode === "login" ? "Noch kein Konto" : "Ich habe ein Konto"}
       </Link>

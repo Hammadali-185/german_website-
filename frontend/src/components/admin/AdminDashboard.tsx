@@ -1,6 +1,6 @@
 "use client";
 
-import { api } from "@/lib/api";
+import { api, warmApi } from "@/lib/api";
 import { openSocket, rememberEvent, type LiveSocket } from "@/lib/realtime";
 import { createLiveFallback } from "@pizzablitz/shared";
 import { LogOut, Menu, PanelLeft, Store, X } from "lucide-react";
@@ -42,7 +42,8 @@ function needsSettings(section: AdminSection) {
 }
 
 export function AdminDashboard() {
-  const [user, setUser] = useState<AdminUser | null | undefined>(undefined);
+  const [user, setUser] = useState<AdminUser | null>(null);
+  const [checking, setChecking] = useState(true);
   const [section, setSection] = useState<AdminSection>("dashboard");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -70,12 +71,16 @@ export function AdminDashboard() {
     const groups: Record<string, boolean> = {};
     for (const group of adminNavGroups) groups[group.label] = true;
     setOpenGroups(groups);
+    void warmApi();
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 12000);
     api<{ user: AdminUser | null }>("/api/auth/me", { signal: controller.signal })
       .then((result) => setUser(result.user && result.user.role === "ADMIN" ? result.user : null))
       .catch(() => setUser(null))
-      .finally(() => window.clearTimeout(timeout));
+      .finally(() => {
+        window.clearTimeout(timeout);
+        setChecking(false);
+      });
     return () => {
       controller.abort();
       window.clearTimeout(timeout);
@@ -178,14 +183,14 @@ export function AdminDashboard() {
     };
   }, [user]);
 
-  if (user === undefined) {
-    return <div className="grid min-h-screen place-items-center bg-paper text-sm text-mute">Anmeldung wird geprüft…</div>;
-  }
   if (!user) {
     return (
       <div className="grid min-h-screen place-items-center bg-paper px-4">
         <div className="rounded-2xl border border-forest/10 bg-white p-6 shadow-[0_12px_40px_rgba(16,36,28,0.06)]">
           <p>Dieser Bereich ist nur für die Verwaltung.</p>
+          <p className="mt-2 text-sm text-mute">
+            {checking ? "Sitzung wird im Hintergrund geprüft…" : "Bitte zuerst anmelden."}
+          </p>
           <Link href="/login" className="mt-4 inline-block text-brand">Anmelden</Link>
         </div>
       </div>
