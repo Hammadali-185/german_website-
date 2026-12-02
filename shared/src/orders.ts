@@ -80,3 +80,27 @@ export const ADMIN_STATUS_OPTIONS = [
   { value: "REJECTED", label: "Abgelehnt" },
   { value: "CANCELLED", label: "Storniert" },
 ] as const;
+
+const STATUS_TRANSITIONS: Record<string, readonly string[]> = {
+  // Forward kitchen flow plus reject/cancel. Terminal states cannot reopen.
+  PENDING: ["ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "COMPLETED", "REJECTED", "CANCELLED"],
+  ACCEPTED: ["PREPARING", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "COMPLETED", "REJECTED", "CANCELLED"],
+  PREPARING: ["READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "COMPLETED", "CANCELLED"],
+  READY_FOR_PICKUP: ["COMPLETED", "CANCELLED"],
+  OUT_FOR_DELIVERY: ["COMPLETED", "CANCELLED"],
+  COMPLETED: [],
+  REJECTED: [],
+  CANCELLED: [],
+};
+
+/** Whether an admin may move an order from one status to another. Same status is always allowed. */
+export function canTransitionOrderStatus(from: string, to: string) {
+  if (from === to) return true;
+  return (STATUS_TRANSITIONS[from] ?? []).includes(to);
+}
+
+/** Status choices shown in admin for the current order, including the current value. */
+export function adminStatusChoices(current: string) {
+  const allowed = new Set([current, ...(STATUS_TRANSITIONS[current] ?? [])]);
+  return ADMIN_STATUS_OPTIONS.filter((option) => allowed.has(option.value));
+}

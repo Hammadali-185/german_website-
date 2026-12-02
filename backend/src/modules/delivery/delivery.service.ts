@@ -94,9 +94,13 @@ export async function assertOrderAllowed(input: {
     throw new HttpError(400, OUTSIDE_DELIVERY_RADIUS_MESSAGE, "RADIUS");
   }
 
+  const postalCode = input.postalCode?.trim() ?? "";
+  if (!postalCode) throw new HttpError(400, "Bitte eine Postleitzahl angeben.", "AREA");
   if (!input.deliveryAreaId) throw new HttpError(400, "Bitte ein Liefergebiet wählen.", "AREA");
   const area = await prisma.deliveryArea.findFirst({ where: { id: input.deliveryAreaId, active: true } });
-  if (!area || (input.postalCode && area.postalCode !== input.postalCode.trim())) {
+  // Always bind the chosen Liefergebiet to the submitted PLZ so a cheap minimum
+  // from another postal code cannot be attached to an in-radius coordinate.
+  if (!area || area.postalCode !== postalCode) {
     throw new HttpError(400, "Diese Adresse liegt außerhalb der veröffentlichten Liefergebiete.", "AREA");
   }
   const decision = evaluateFulfillment({

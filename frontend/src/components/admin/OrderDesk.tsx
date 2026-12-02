@@ -2,7 +2,7 @@
 
 import { api } from "@/lib/api";
 import { formatEuro } from "@/lib/format";
-import { ADMIN_STATUS_OPTIONS, statusLabel } from "@pizzablitz/shared";
+import { adminStatusChoices, statusLabel } from "@pizzablitz/shared";
 import { useEffect, useState } from "react";
 
 type Queue = "all" | "pending" | "active" | "completed" | "rejected" | "cancelled";
@@ -259,8 +259,15 @@ function OrderDetail({ order, onStatus, onCollect }: { order: DeskOrder | null; 
       <p className="mt-2 text-sm">{order.fulfillment === "DELIVERY" ? "Lieferung" : "Abholung"} · {berlinTime(order.createdAt)}</p>
       <p className="text-sm">{order.street}, {order.postalCode} {order.city} {order.deliveryArea ? `· ${order.deliveryArea.locality}` : ""}{typeof order.distanceKm === "number" ? ` · ${order.distanceKm.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km` : ""}</p>
       <label className="mt-3 block text-sm">Status
-        <select value={order.status} onChange={(event) => void onStatus(order.id, event.target.value)} className="mt-1 w-full rounded-lg border border-neutral-200 px-2 py-2">
-          {ADMIN_STATUS_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        <select
+          value={order.status}
+          disabled={adminStatusChoices(order.status).length <= 1}
+          onChange={(event) => void onStatus(order.id, event.target.value)}
+          className="mt-1 w-full rounded-lg border border-neutral-200 px-2 py-2 disabled:opacity-60"
+        >
+          {adminStatusChoices(order.status).map((item) => (
+            <option key={item.value} value={item.value}>{item.label}</option>
+          ))}
         </select>
       </label>
       <ul className="mt-3 space-y-1 text-sm">

@@ -55,10 +55,10 @@ export function MenuExperience({
   }
 
   return (
-    <div className="mx-auto grid min-w-0 max-w-7xl gap-6 px-4 py-8 sm:px-6 lg:grid-cols-[220px_minmax(0,1fr)_320px]">
+    <div className="mx-auto grid min-w-0 max-w-7xl gap-5 px-4 py-6 sm:px-6 lg:grid-cols-[11.5rem_minmax(0,1fr)] xl:grid-cols-[11.5rem_minmax(0,1fr)_17.5rem]">
       <aside className="min-w-0 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto">
         <div className="-mx-4 flex snap-x gap-2 overflow-x-auto px-4 pb-2 lg:mx-0 lg:grid lg:snap-none lg:gap-1 lg:overflow-visible lg:px-0">
-          <button type="button" aria-pressed={active === ""} onClick={() => chooseCategory("")} className={`inline-flex min-h-11 shrink-0 snap-start items-center rounded-full px-4 text-sm ${active === "" ? "bg-forest text-cream" : "bg-white shadow-sm"}`}>
+          <button type="button" aria-pressed={active === ""} onClick={() => chooseCategory("")} className={`inline-flex min-h-10 shrink-0 snap-start items-center rounded-full px-3.5 text-sm ${active === "" ? "bg-forest text-cream" : "bg-white shadow-sm"}`}>
             Alle
           </button>
           {categories.map((category) => (
@@ -67,7 +67,7 @@ export function MenuExperience({
               key={category.slug}
               aria-pressed={active === category.slug}
               onClick={() => chooseCategory(category.slug)}
-              className={`inline-flex min-h-11 shrink-0 snap-start items-center rounded-full px-4 text-sm ${active === category.slug ? "bg-forest text-cream" : "bg-white shadow-sm"}`}
+              className={`inline-flex min-h-10 shrink-0 snap-start items-center rounded-full px-3.5 text-sm ${active === category.slug ? "bg-forest text-cream" : "bg-white shadow-sm"}`}
             >
               {category.name}
             </button>
@@ -75,29 +75,29 @@ export function MenuExperience({
         </div>
       </aside>
       <section className="min-w-0">
-        <div className="mb-5 flex items-center gap-3 rounded-full border border-ink/10 bg-white px-4 shadow-sm">
-          <Search className="h-4 w-4 text-mute" />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Gericht oder Nummer suchen" className="h-12 min-w-0 w-full bg-transparent text-base outline-none" />
+        <div className="mb-4 flex items-center gap-3 rounded-full border border-ink/10 bg-white px-4 shadow-sm">
+          <Search className="h-4 w-4 shrink-0 text-mute" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Gericht oder Nummer suchen" className="h-11 min-w-0 w-full bg-transparent text-base outline-none" />
         </div>
-        {filtered.length === 0 ? <p className="bg-white p-8 text-mute">Keine Gerichte für diese Auswahl.</p> : null}
-        <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+        {filtered.length === 0 ? <p className="rounded-2xl bg-white p-6 text-sm text-mute">Keine Gerichte für diese Auswahl.</p> : null}
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((product) => (
-            <article key={product.id} className="group flex min-w-0 flex-col overflow-hidden rounded-2xl bg-white shadow-card transition duration-200 active:scale-[0.99] hover:-translate-y-1 sm:rounded-3xl">
-              <button type="button" onClick={() => setSelected(product)} className="flex w-full min-w-0 text-left sm:block">
+            <article key={product.id} className="group flex min-w-0 flex-col overflow-hidden rounded-2xl bg-white shadow-card transition duration-200 active:scale-[0.99] hover:-translate-y-0.5">
+              <button type="button" onClick={() => setSelected(product)} className="flex w-full min-w-0 text-left">
                 {product.image ? (
-                  <img src={product.image} alt="" className="h-24 w-28 shrink-0 object-cover transition duration-700 group-hover:scale-105 sm:h-40 sm:w-full" />
+                  <img src={product.image} alt="" className="h-[4.75rem] w-[5.25rem] shrink-0 object-cover transition duration-500 group-hover:scale-105 sm:h-28 sm:w-full" />
                 ) : (
-                  <div className="h-24 w-28 shrink-0 bg-forest/5 sm:h-40 sm:w-full" />
+                  <div className="h-[4.75rem] w-[5.25rem] shrink-0 bg-forest/5 sm:h-28 sm:w-full" />
                 )}
-                <div className="min-w-0 p-3 sm:p-4">
-                  <p className="text-xs text-mute">Nr. {product.sku}</p>
-                  <h2 className="mt-1 font-display text-lg leading-tight sm:text-2xl">{product.name}</h2>
-                  <p className="mt-1 line-clamp-2 text-sm text-mute">{product.description}</p>
+                <div className="min-w-0 flex-1 p-2.5 sm:p-3">
+                  <p className="text-[11px] text-mute">Nr. {product.sku}</p>
+                  <h2 className="mt-0.5 font-display text-base leading-tight sm:text-lg">{product.name}</h2>
+                  <p className="mt-1 line-clamp-2 text-xs leading-5 text-mute sm:line-clamp-2">{product.description}</p>
                 </div>
               </button>
-              <div className="mt-auto flex flex-wrap items-center justify-between gap-2 px-3 pb-3 sm:px-4 sm:pb-4">
-                <p className="font-medium">ab {formatEuro(product.fromPriceCents)}</p>
-                <button type="button" onClick={() => quickAdd(product)} disabled={!product.available} className="min-h-11 rounded-full bg-brand px-4 text-sm font-semibold text-white transition hover:bg-brand-deep disabled:opacity-40">
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-ink/5 px-2.5 py-2.5 sm:px-3">
+                <p className="text-sm font-medium">ab {formatEuro(product.fromPriceCents)}</p>
+                <button type="button" onClick={() => quickAdd(product)} disabled={!product.available} className="min-h-9 rounded-full bg-brand px-3.5 text-xs font-semibold text-white transition hover:bg-brand-deep disabled:opacity-40 sm:text-sm">
                   {product.customizable ? "Auswählen" : "Hinzufügen"}
                 </button>
               </div>
@@ -105,7 +105,7 @@ export function MenuExperience({
           ))}
         </div>
       </section>
-      <aside className="sticky top-24 hidden h-[calc(100vh-7rem)] overflow-hidden rounded-3xl shadow-card lg:block">
+      <aside className="sticky top-24 hidden h-[calc(100vh-7rem)] overflow-hidden rounded-2xl shadow-card xl:block">
         <CartPanel />
       </aside>
       {selected ? <ProductDialog product={selected} onClose={() => setSelected(null)} /> : null}

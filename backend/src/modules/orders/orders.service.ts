@@ -1,4 +1,12 @@
-import { assertChoiceSelection, customerStatusMessage, extraCountsTowardIncluded, orderCode, orderTotalCents, priceLine } from "@pizzablitz/shared";
+import {
+  assertChoiceSelection,
+  canTransitionOrderStatus,
+  customerStatusMessage,
+  extraCountsTowardIncluded,
+  orderCode,
+  orderTotalCents,
+  priceLine,
+} from "@pizzablitz/shared";
 import { Prisma, type OrderStatus } from "@prisma/client";
 import type { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -350,6 +358,9 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
     const current = await prisma.order.findUnique({ where: { id: orderId }, include: orderInclude });
     if (!current) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
     return presentOrder(current);
+  }
+  if (!canTransitionOrderStatus(existing.status, status)) {
+    throw new HttpError(409, "Dieser Statuswechsel ist nicht erlaubt.", "STATUS");
   }
 
   const order = await prisma.$transaction(async (tx) => {

@@ -17,6 +17,11 @@ const links = [
   { href: "/contact", label: "Kontakt" },
 ];
 
+function linkActive(href: string, pathname: string) {
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export function SiteHeader({ restaurant }: { restaurant: Restaurant }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
@@ -83,11 +88,19 @@ export function SiteHeader({ restaurant }: { restaurant: Restaurant }) {
             </span>
           </Link>
           <nav className="hidden items-center gap-6 lg:flex">
-            {links.map((link) => (
-              <Link key={link.href} href={link.href} className={`relative text-sm transition after:absolute after:-bottom-1 after:left-0 after:h-0.5 after:w-full after:origin-left after:bg-brand after:transition-transform ${pathname === link.href ? "text-brand after:scale-x-100" : "after:scale-x-0 hover:after:scale-x-100"}`}>
-                {link.label}
-              </Link>
-            ))}
+            {links.map((link) => {
+              const active = linkActive(link.href, pathname);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`relative text-sm transition after:absolute after:-bottom-1 after:left-0 after:h-0.5 after:w-full after:origin-left after:bg-brand after:transition-transform ${active ? "text-brand after:scale-x-100" : "after:scale-x-0 hover:after:scale-x-100"}`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
           </nav>
           <div className="flex items-center gap-2">
             <span className={`hidden text-xs md:inline ${restaurant.open ? "text-ink" : "text-mute"}`}>
@@ -108,11 +121,19 @@ export function SiteHeader({ restaurant }: { restaurant: Restaurant }) {
         </div>
         {open ? (
           <nav className="grid border-t border-ink/10 px-4 py-3 lg:hidden">
-            {links.map((link) => (
-              <Link key={link.href} href={link.href} className="border-b border-ink/10 py-4 text-lg last:border-0">
-                {link.label}
-              </Link>
-            ))}
+            {links.map((link) => {
+              const active = linkActive(link.href, pathname);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`border-b border-ink/10 py-4 text-lg last:border-0 ${active ? "text-brand" : ""}`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
           </nav>
         ) : null}
       </header>

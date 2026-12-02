@@ -5,7 +5,14 @@ export const metadata = { title: "Speisekarte" };
 
 export async function MenuPage({ initialCategory }: { initialCategory?: string }) {
   const site = await loadSite();
-  return <MenuExperience products={site.products} categories={site.categories} initialCategory={initialCategory} />;
+  return (
+    <MenuExperience
+      key={initialCategory ?? "all"}
+      products={site.products}
+      categories={site.categories}
+      initialCategory={initialCategory}
+    />
+  );
 }
 
 export default MenuPage;

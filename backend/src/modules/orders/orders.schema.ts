@@ -29,7 +29,7 @@ const phoneSchema = z
   }, "Telefonnummer ist ungültig.");
 
 export const orderSchema = quoteSchema.extend({
-  idempotencyKey: z.string().trim().min(8).max(80).optional(),
+  idempotencyKey: z.string().trim().min(8).max(80),
   customer: z.object({
     firstName: z.string().trim().min(1),
     lastName: z.string().trim().min(1),

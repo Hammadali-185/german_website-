@@ -24,6 +24,7 @@ describe("coupon checkout", () => {
   function order(overrides: Record<string, unknown> = {}) {
     return orderSchema.parse({
       fulfillment: "PICKUP",
+      idempotencyKey: key("schema"),
       paymentMethod: "CASH",
       customer: { firstName: "Coupon", lastName: "Test", email: "", phone: "07253 222333" },
       address: { street: "", postalCode: "", city: "" },

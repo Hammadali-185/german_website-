@@ -9,6 +9,7 @@ describe("checkout validation", () => {
   it("accepts an empty email and a valid phone number", () => {
     const parsed = orderSchema.parse({
       fulfillment: "PICKUP",
+      idempotencyKey: "validate-empty-email-01",
       customer,
       address: { street: "", postalCode: "", city: "" },
       notes: "",
@@ -22,6 +23,7 @@ describe("checkout validation", () => {
   it("accepts a valid email", () => {
     const parsed = orderSchema.parse({
       fulfillment: "PICKUP",
+      idempotencyKey: "validate-email-ok-01",
       customer: { ...customer, email: "Guest@Example.com" },
       address: {},
       paymentMethod: "CASH",
@@ -60,12 +62,25 @@ describe("checkout validation", () => {
     ).toThrow();
   });
 
+  it("requires an idempotency key so duplicate checkouts cannot create two orders", () => {
+    expect(() =>
+      orderSchema.parse({
+        fulfillment: "PICKUP",
+        customer,
+        address: {},
+        paymentMethod: "CASH",
+        items: [item],
+      }),
+    ).toThrow();
+  });
+
   it("drops prices submitted by the client", () => {
     const parsed = cartItemSchema.parse({ ...item, priceCents: 1, lineTotalCents: 1 });
     expect(parsed).not.toHaveProperty("priceCents");
     expect(parsed).not.toHaveProperty("lineTotalCents");
     const order = orderSchema.parse({
       fulfillment: "PICKUP",
+      idempotencyKey: "validate-drop-prices-01",
       customer,
       address: {},
       paymentMethod: "CASH",

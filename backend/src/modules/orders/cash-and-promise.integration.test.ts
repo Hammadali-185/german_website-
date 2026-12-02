@@ -52,15 +52,14 @@ describe("cash collection and delivery punctuality", () => {
     await expect(collectCashPayment(rejected.id)).rejects.toMatchObject({ code: "ORDER_CLOSED" });
   });
 
-  it("keeps the earliest completion time when an order is completed again", async () => {
+  it("does not reopen a completed order", async () => {
     const created = await order(keys[1], { status: "PENDING", fulfillment: "PICKUP", deliveryFeeCents: 0, totalCents: 1000 });
     await updateOrderStatus(created.id, "COMPLETED");
-    const first = await prisma.orderStatusEvent.findFirst({ where: { orderId: created.id, status: "COMPLETED" }, orderBy: { createdAt: "asc" } });
-    await updateOrderStatus(created.id, "PREPARING");
-    await updateOrderStatus(created.id, "COMPLETED");
-    const events = await prisma.orderStatusEvent.findMany({ where: { orderId: created.id, status: "COMPLETED" }, orderBy: { createdAt: "asc" } });
-    expect(events.length).toBe(2);
-    expect(events[0]?.createdAt.toISOString()).toBe(first?.createdAt.toISOString());
+    await expect(updateOrderStatus(created.id, "PREPARING")).rejects.toMatchObject({ code: "STATUS" });
+    const current = await prisma.order.findUnique({ where: { id: created.id } });
+    expect(current?.status).toBe("COMPLETED");
+    const again = await updateOrderStatus(created.id, "COMPLETED");
+    expect(again.status).toBe("COMPLETED");
   });
 
   it("counts on-time delivery only when a stored promise and completion exist", async () => {
