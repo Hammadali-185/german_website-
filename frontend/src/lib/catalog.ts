@@ -5,8 +5,17 @@ import type { Category, Product, Restaurant, SiteContent, Variant } from "@/type
 
 import { backendOrigin } from "./public-url";
 
-const backend = backendOrigin();
 const dataDir = path.join(process.cwd(), "..", "data");
+
+function catalogOrigins() {
+  const preferred = backendOrigin();
+  return [...new Set([preferred, "http://127.0.0.1:4000", "http://localhost:4000"].filter(Boolean))];
+}
+
+async function fetchJson(url: string, signal: AbortSignal) {
+  const response = await fetch(url, { cache: "no-store", signal });
+  return response;
+}
 
 function withResolvedImage<T extends { sku: string; name: string; description?: string; isOffer: boolean; image: string | null; category: { slug: string } }>(product: T): T {
   return {
@@ -117,36 +126,62 @@ async function loadFromFiles(): Promise<SiteContent> {
   };
 }
 
+async function loadSiteFromOrigin(origin: string): Promise<SiteContent | null> {
+  const signal = AbortSignal.timeout(12_000);
+  const [restaurantRes, categoryRes, productRes] = await Promise.all([
+    fetchJson(`${origin}/api/restaurant`, signal),
+    fetchJson(`${origin}/api/categories`, signal),
+    fetchJson(`${origin}/api/products?full=true`, signal),
+  ]);
+  if (!restaurantRes.ok || !categoryRes.ok || !productRes.ok) return null;
+  const restaurant = await restaurantRes.json();
+  const categories = (await categoryRes.json()) as Category[];
+  const products = (await productRes.json()) as Product[];
+  return {
+    source: "api",
+    restaurant: withOpen(restaurant),
+    categories,
+    // API catalog rows always carry database IDs; never leave orderingEnabled undefined.
+    products: products.map((product) => ({
+      ...withResolvedImage(product),
+      orderingEnabled: true,
+      id: product.id,
+      variants: product.variants,
+    })),
+  };
+}
+
 export async function loadSite(): Promise<SiteContent> {
-  try {
-    const [restaurantRes, categoryRes, productRes] = await Promise.all([
-      fetch(`${backend}/api/restaurant`, { cache: "no-store" }),
-      fetch(`${backend}/api/categories`, { cache: "no-store" }),
-      fetch(`${backend}/api/products?full=true`, { cache: "no-store" }),
-    ]);
-    if (restaurantRes.ok && categoryRes.ok && productRes.ok) {
-      const restaurant = await restaurantRes.json();
-      const categories = (await categoryRes.json()) as Category[];
-      const products = (await productRes.json()) as Product[];
-      return {
-        source: "api",
-        restaurant: withOpen(restaurant),
-        categories,
-        products: products.map(withResolvedImage),
-      };
+  for (const origin of catalogOrigins()) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const site = await loadSiteFromOrigin(origin);
+        if (site?.products.length) return site;
+      } catch {
+        // Try the next origin/attempt; file fallback stays last resort only.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
     }
-  } catch {
-    // The extracted files keep the menu visible when the API is offline.
   }
   return loadFromFiles();
 }
 
 export async function loadAreas() {
-  try {
-    const response = await fetch(`${backend}/api/delivery/areas`, { cache: "no-store" });
-    if (response.ok) return (await response.json()) as { id: string; postalCode: string; locality: string; minimumOrderCents: number; deliveryFeeCents: number | null }[];
-  } catch {
-    // Fall back to the extracted delivery areas.
+  for (const origin of catalogOrigins()) {
+    try {
+      const response = await fetchJson(`${origin}/api/delivery/areas`, AbortSignal.timeout(8_000));
+      if (response.ok) {
+        return (await response.json()) as {
+          id: string;
+          postalCode: string;
+          locality: string;
+          minimumOrderCents: number;
+          deliveryFeeCents: number | null;
+        }[];
+      }
+    } catch {
+      // Try the next origin.
+    }
   }
   const areas = await readJson<{ postalCode: string; locality: string; externalId: string; minimumOrderCents: number; deliveryFeeCents: number | null }[]>("delivery-areas.json");
   return areas.map((area) => ({ ...area, id: area.externalId }));
@@ -160,11 +195,13 @@ function cleanLegal(heading: string, content: string) {
 }
 
 export async function loadLegal(page: "impressum" | "agb" | "datenschutz" | "allergene") {
-  try {
-    const response = await fetch(`${backend}/api/legal/${page}`, { cache: "no-store" });
-    if (response.ok) return (await response.json()) as { heading: string; content: string; sourceUrl: string };
-  } catch {
-    // Use the extracted legal file.
+  for (const origin of catalogOrigins()) {
+    try {
+      const response = await fetchJson(`${origin}/api/legal/${page}`, AbortSignal.timeout(8_000));
+      if (response.ok) return (await response.json()) as { heading: string; content: string; sourceUrl: string };
+    } catch {
+      // Try the next origin.
+    }
   }
   const legal = await readJson<Record<string, { heading: string; content: string; sourceUrl: string }>>("legal-information.json");
   const entry = legal[page];

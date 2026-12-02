@@ -50,7 +50,7 @@ export function MenuExperience({
       includedExtraCount: variant.includedExtraCount,
       choices: [],
       extras: [],
-      orderingEnabled: product.orderingEnabled,
+      orderingEnabled: product.orderingEnabled !== false && !product.id.startsWith("file-"),
     });
   }
 

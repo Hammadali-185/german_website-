@@ -1,5 +1,6 @@
 "use client";
 
+import { CartCatalogSync } from "@/components/cart/CartCatalogSync";
 import { AddressLookup, type AddressSuggestion } from "@/components/delivery/AddressLookup";
 import { PaypalManualPanel, type PaypalManualInfo } from "@/components/payments/PaypalManualPanel";
 import { api } from "@/lib/api";
@@ -270,13 +271,14 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
 
   return (
     <div className="mx-auto grid max-w-5xl gap-8 px-4 py-10 lg:grid-cols-[1fr_280px]">
+      <CartCatalogSync />
       <div>
         <p className="text-xs uppercase tracking-[0.2em] text-mute">
           Schritt {step + 1} von {steps.length}: {steps[step]}
         </p>
         <h1 className="mt-2 font-display text-4xl sm:text-5xl">Kasse</h1>
         {!restaurant.open ? <p className="mt-4 bg-white p-4 text-sm">Das Restaurant hat nach den veröffentlichten Zeiten derzeit geschlossen. Die Bestellung wird vom Server abgelehnt.</p> : null}
-        {lines.some((line) => !line.orderingEnabled) ? (
+        {lines.some((line) => !line.orderingEnabled || line.productId.startsWith("file-") || line.variantId.startsWith("file-")) ? (
           <p className="mt-4 bg-white p-4 text-sm">Diese Artikel stammen aus der lokalen Datei und haben noch keine Datenbank-IDs. Starte die API, damit die Bestellung gespeichert werden kann.</p>
         ) : null}
 
@@ -450,7 +452,16 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
           ) : null}
           {step === 4 ? <button type="button" className="min-h-12 bg-ink px-4 text-cream" onClick={() => void review()}>Summe prüfen</button> : null}
           {step === 5 ? (
-            <button type="button" disabled={submitting || !restaurant.open || lines.some((line) => !line.orderingEnabled)} className="min-h-12 bg-brand px-4 text-white disabled:opacity-40" onClick={() => void confirm()}>
+            <button
+              type="button"
+              disabled={
+                submitting ||
+                !restaurant.open ||
+                lines.some((line) => !line.orderingEnabled || line.productId.startsWith("file-") || line.variantId.startsWith("file-"))
+              }
+              className="min-h-12 bg-brand px-4 text-white disabled:opacity-40"
+              onClick={() => void confirm()}
+            >
               {submitting ? "Wird gespeichert" : "Verbindlich bestellen"}
             </button>
           ) : null}

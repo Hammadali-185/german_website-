@@ -31,8 +31,15 @@ type CartState = {
   setQuantity: (key: string, quantity: number) => void;
   remove: (key: string) => void;
   clear: () => void;
+  replaceLines: (lines: CartLine[]) => void;
   setOpen: (open: boolean) => void;
 };
+
+function canOrderProduct(productId: string, orderingEnabled: boolean | undefined) {
+  if (productId.startsWith("file-")) return false;
+  if (orderingEnabled === false) return false;
+  return true;
+}
 
 export const useCart = create<CartState>()(
   persist(
@@ -41,6 +48,7 @@ export const useCart = create<CartState>()(
       isOpen: false,
       setOpen: (isOpen) => set({ isOpen }),
       add: (line) => {
+        const orderingEnabled = canOrderProduct(line.productId, line.orderingEnabled);
         const key = cartLineKey({
           productId: line.productId,
           variantId: line.variantId,
@@ -52,11 +60,15 @@ export const useCart = create<CartState>()(
         if (existing) {
           set({
             isOpen: true,
-            lines: get().lines.map((item) => (item.key === key ? { ...item, quantity: item.quantity + quantity } : item)),
+            lines: get().lines.map((item) =>
+              item.key === key
+                ? { ...item, quantity: item.quantity + quantity, orderingEnabled: item.orderingEnabled || orderingEnabled }
+                : item,
+            ),
           });
           return;
         }
-        set({ isOpen: true, lines: [...get().lines, { ...line, key, quantity }] });
+        set({ isOpen: true, lines: [...get().lines, { ...line, key, quantity, orderingEnabled }] });
       },
       setQuantity: (key, quantity) =>
         set({
@@ -67,6 +79,7 @@ export const useCart = create<CartState>()(
         }),
       remove: (key) => set({ lines: get().lines.filter((line) => line.key !== key) }),
       clear: () => set({ lines: [] }),
+      replaceLines: (lines) => set({ lines }),
     }),
     { name: "pizzablitz-cart", partialize: (state) => ({ lines: state.lines }) },
   ),

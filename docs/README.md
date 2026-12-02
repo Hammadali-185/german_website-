@@ -45,7 +45,9 @@ API: http://localhost:4000
 
 Set real secrets in the environment. Use `SECURE_COOKIES=true` behind HTTPS. Point `CLIENT_ORIGIN` at the public site and `BACKEND_URL` at the API. Run `npx prisma migrate deploy` and `npm run db:seed` once. Start the API with `npm start --workspace backend` and the frontend with `npm start --workspace frontend`.
 
-Cash on delivery and pickup creates a real unpaid order. PayPal, card, and Sofort stay unavailable until `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `STRIPE_SECRET_KEY`, or `SOFORT_API_KEY` are set. The API never marks those payments as paid.
+Cash on delivery and pickup creates a real unpaid order. Manual PayPal is available when `PAYPAL_RECEIVER_EMAIL` is set; customers send the order amount and submit a transaction ID, then an admin marks the payment paid after checking PayPal. Card and Sofort stay unavailable until `STRIPE_SECRET_KEY` or `SOFORT_API_KEY` are set. `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` are reserved for a future Checkout integration and are not used by the manual flow.
+
+On API start, production runs `prisma migrate deploy` and seeds the catalog **only if** the database has no restaurant/products. An empty production database makes the Vercel storefront fall back to `file-*` product IDs and blocks checkout.
 
 ## Still needs the restaurant
 

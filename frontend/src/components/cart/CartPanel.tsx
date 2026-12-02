@@ -1,5 +1,6 @@
 "use client";
 
+import { CartCatalogSync } from "@/components/cart/CartCatalogSync";
 import { formatEuro } from "@/lib/format";
 import { priceCartLine, useCart } from "@/store/cart";
 import { Minus, Plus, ShoppingBag, X } from "lucide-react";
@@ -11,10 +12,13 @@ export function CartPanel({ onClose }: { onClose?: () => void }) {
   const setQuantity = useCart((state) => state.setQuantity);
   const remove = useCart((state) => state.remove);
   const subtotal = lines.reduce((sum, line) => sum + priceCartLine(line).lineTotalCents, 0);
-  const orderingEnabled = lines.every((line) => line.orderingEnabled);
+  const orderingEnabled = lines.every(
+    (line) => line.orderingEnabled && !line.productId.startsWith("file-") && !line.variantId.startsWith("file-"),
+  );
 
   return (
     <div className="flex h-full flex-col bg-cream">
+      <CartCatalogSync />
       <div className="flex items-center justify-between border-b border-ink/10 px-5 py-4">
         <div>
           <p className="text-xs uppercase tracking-[0.2em] text-mute">Warenkorb</p>

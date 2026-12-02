@@ -118,9 +118,13 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
         priceCents: extra.priceCents,
         countsTowardIncluded: extraCountsTowardIncluded(extra.name),
       })),
-      orderingEnabled: product.orderingEnabled,
+      orderingEnabled: product.orderingEnabled !== false && !product.id.startsWith("file-"),
     });
-    toast(product.orderingEnabled ? "In den Warenkorb gelegt." : "Zur Ansicht hinzugefügt. Bestellen braucht die verbundene API.");
+    toast(
+      product.orderingEnabled !== false && !product.id.startsWith("file-")
+        ? "In den Warenkorb gelegt."
+        : "Zur Ansicht hinzugefügt. Bestellen braucht die verbundene API.",
+    );
     onClose();
   }
 

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "start": "tsx src/server.ts",
+    "start": "prisma migrate deploy && node ./scripts/ensure-catalog.mjs && tsx src/server.ts",
     "build": "node ./scripts/generate-client.mjs && tsc --noEmit",
     "generate": "prisma generate",
     "migrate": "prisma migrate dev",
