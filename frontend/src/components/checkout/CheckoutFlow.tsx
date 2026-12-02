@@ -1,6 +1,7 @@
 "use client";
 
 import { AddressLookup, type AddressSuggestion } from "@/components/delivery/AddressLookup";
+import { PaypalManualPanel, type PaypalManualInfo } from "@/components/payments/PaypalManualPanel";
 import { api } from "@/lib/api";
 import { openSocket, type LiveSocket } from "@/lib/realtime";
 import { formatEuro } from "@/lib/format";
@@ -10,9 +11,29 @@ import { customerStatusMessage, OUTSIDE_DELIVERY_RADIUS_MESSAGE, pickDeliveryAre
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-type Method = { method: "CASH" | "PAYPAL" | "CARD" | "SOFORT"; label: string; available: boolean; reason: string | null };
+type Method = {
+  method: "CASH" | "PAYPAL" | "CARD" | "SOFORT";
+  label: string;
+  available: boolean;
+  reason: string | null;
+  mode?: "manual" | null;
+  receiverEmail?: string | null;
+  currency?: "EUR" | null;
+};
 type Area = { id: string; postalCode: string; locality: string; minimumOrderCents: number; deliveryFeeCents: number | null };
 type Quote = { subtotalCents: number; discountCents?: number; couponCode?: string | null; couponSummary?: string | null; deliveryFeeCents: number; totalCents: number; minimumOrderCents: number; distanceKm?: number | null };
+type PlacedOrder = {
+  id: string;
+  publicNumber: number;
+  status: string;
+  trackingToken?: string;
+  totalCents?: number;
+  payment?: { method: string; status: string } | null;
+  paypalPayment?: PaypalManualInfo & {
+    status: string;
+    transactionId?: string | null;
+  };
+};
 
 const steps = ["Lieferung", "Kontakt", "Adresse", "Hinweise", "Zahlung", "Prüfen"];
 
@@ -36,10 +57,15 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
   const [orderNumber, setOrderNumber] = useState<number | null>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [orderStatus, setOrderStatus] = useState("PENDING");
+  const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
+  const [paypalInfo, setPaypalInfo] = useState<(PaypalManualInfo & { status: string; transactionId?: string | null }) | null>(null);
+  const [paypalReferenceError, setPaypalReferenceError] = useState("");
+  const [paypalReferenceSubmitting, setPaypalReferenceSubmitting] = useState(false);
   const [trackingToken, setTrackingToken] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const idempotencyKey = useRef(crypto.randomUUID());
   const [submitting, setSubmitting] = useState(false);
+  const selectedPaypal = methods.find((method) => method.method === "PAYPAL" && method.available);
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + priceCartLine(line).lineTotalCents, 0), [lines]);
   const postalMatches = areas.filter((area) => area.postalCode === address.postalCode);
   const areaChoices = postalMatches;
@@ -56,8 +82,11 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
     let poll = 0;
     const refresh = async () => {
       try {
-        const order = await api<{ status: string }>(`/api/orders/track/${trackingToken}`);
-        if (!stopped) setOrderStatus(order.status);
+        const order = await api<PlacedOrder>(`/api/orders/track/${trackingToken}`);
+        if (stopped) return;
+        setOrderStatus(order.status);
+        setPaymentStatus(order.payment?.status ?? null);
+        if (order.paypalPayment) setPaypalInfo(order.paypalPayment);
       } catch {
         // The confirmation stays visible if a status refresh fails.
       }
@@ -84,6 +113,12 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
     });
     socket.on("order:status", (event: { orderId: string; status: string }) => {
       if (event.orderId === orderId) setOrderStatus(event.status);
+    });
+    socket.on("order:payment", (event: { orderId: string; paymentStatus: string }) => {
+      if (event.orderId === orderId) {
+        setPaymentStatus(event.paymentStatus);
+        void refresh();
+      }
     });
     return () => {
       stopped = true;
@@ -134,7 +169,7 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
     setSubmitting(true);
     setError("");
     try {
-      const order = await api<{ id: string; publicNumber: number; status: string; trackingToken?: string }>("/api/orders", {
+      const order = await api<PlacedOrder>("/api/orders", {
         method: "POST",
         body: JSON.stringify({
           fulfillment,
@@ -158,6 +193,8 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
       setOrderNumber(order.publicNumber);
       setOrderId(order.id);
       setOrderStatus(order.status);
+      setPaymentStatus(order.payment?.status ?? null);
+      setPaypalInfo(order.paypalPayment ?? null);
       setTrackingToken(order.trackingToken ?? null);
       clear();
     } catch (caught) {
@@ -173,10 +210,42 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
         <p className="text-xs uppercase tracking-[0.2em] text-brand">Bestellung aufgenommen</p>
         <h1 className="mt-3 font-display text-5xl">Nr. {orderNumber}</h1>
         <p className="mt-4 text-mute">
-          {customerStatusMessage(orderStatus, fulfillment)} Der Status wird hier aktualisiert. Es wird keine E-Mail und keine SMS verschickt. Bei Barzahlung wird der Betrag bei Übergabe kassiert.
+          {customerStatusMessage(orderStatus, fulfillment)} Der Status wird hier aktualisiert. Es wird keine E-Mail und keine SMS verschickt.
+          {paymentMethod === "CASH" ? " Bei Barzahlung wird der Betrag bei Übergabe kassiert." : ""}
+          {paymentMethod === "PAYPAL" ? " Bei PayPal bitte zuerst überweisen und danach die Transaktions-ID hier eintragen." : ""}
         </p>
         <p className="mt-3 text-sm">{statusLabel(orderStatus, fulfillment)}</p>
+        {paymentStatus ? <p className="mt-1 text-sm text-mute">Zahlung: {paymentStatus === "PAID" ? "Bezahlt" : paymentStatus === "PENDING" ? "Offen / Prüfung ausstehend" : paymentStatus === "FAILED" ? "Fehlgeschlagen" : paymentStatus}</p> : null}
         <p className="mt-1 text-xs text-mute">{live ? "Live verbunden" : "Live getrennt, der Status wird weiterhin abgefragt."}</p>
+        {paypalInfo && trackingToken ? (
+          <div className="mt-6">
+            <PaypalManualPanel
+              info={paypalInfo}
+              submitting={paypalReferenceSubmitting}
+              error={paypalReferenceError}
+              onSubmitTransactionId={
+                paypalInfo.status === "PAID" || paypalInfo.status === "FAILED"
+                  ? undefined
+                  : async (transactionId) => {
+                      setPaypalReferenceError("");
+                      setPaypalReferenceSubmitting(true);
+                      try {
+                        const updated = await api<PlacedOrder>(`/api/orders/track/${trackingToken}/paypal-reference`, {
+                          method: "POST",
+                          body: JSON.stringify({ transactionId }),
+                        });
+                        setPaymentStatus(updated.payment?.status ?? "PENDING");
+                        if (updated.paypalPayment) setPaypalInfo(updated.paypalPayment);
+                      } catch (caught) {
+                        setPaypalReferenceError(caught instanceof Error ? caught.message : "Die Transaktions-ID wurde nicht gespeichert.");
+                      } finally {
+                        setPaypalReferenceSubmitting(false);
+                      }
+                    }
+              }
+            />
+          </div>
+        ) : null}
         <Link href="/menu" className="mt-8 inline-block bg-brand px-5 py-3 text-sm font-semibold text-white">
           Zurück zur Karte
         </Link>
@@ -291,10 +360,17 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
             {methods.map((method) => (
               <label key={method.method} className={`border p-4 ${!method.available ? "opacity-60" : ""}`}>
                 <input type="radio" name="payment" disabled={!method.available} checked={paymentMethod === method.method} onChange={() => setPaymentMethod(method.method)} />
-                <span className="ml-2">{method.label}</span>
+                <span className="ml-2">{method.label}{method.method === "PAYPAL" && method.mode === "manual" ? " (manuelle Überweisung)" : ""}</span>
                 {!method.available && method.reason ? <span className="mt-1 block text-sm text-mute">{method.reason}</span> : null}
               </label>
             ))}
+            {paymentMethod === "PAYPAL" && selectedPaypal?.receiverEmail ? (
+              <div className="border border-ink/10 bg-white p-4 text-sm">
+                <p>Nach der Bestellung siehst du den genauen Betrag und die PayPal-Empfängeradresse.</p>
+                <p className="mt-2">Empfänger: <code className="break-all">{selectedPaypal.receiverEmail}</code></p>
+                <p className="mt-2 text-mute">Es gibt keine automatische PayPal-Checkout-Zahlung. Du überweist selbst und trägst danach die Transaktions-ID ein. Bezahlt ist die Bestellung erst nach Prüfung durch das Restaurant.</p>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -310,6 +386,9 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
             <p className="mt-4 flex flex-wrap items-end justify-between gap-2 font-display text-3xl"><span>Gesamt</span><span>{formatEuro(quote.totalCents)}</span></p>
             <p className="mt-3 text-xs text-mute">Der Betrag wurde vom Server aus der aktuellen Karte berechnet.</p>
             {quote.distanceKm != null ? <p className="mt-2 text-sm text-mute">Entfernung zum Shop: {quote.distanceKm.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</p> : null}
+            {paymentMethod === "PAYPAL" && selectedPaypal?.receiverEmail ? (
+              <p className="mt-3 text-sm text-mute">Zahlung per PayPal an {selectedPaypal.receiverEmail}. Bitte genau {formatEuro(quote.totalCents)} senden.</p>
+            ) : null}
           </div>
         ) : null}
 

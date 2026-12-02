@@ -22,9 +22,14 @@ import { cartItemSchema, orderSchema, quoteSchema } from "./orders.schema.js";
 
 type CartItem = z.infer<typeof cartItemSchema>;
 
-const orderInclude = {
+export const orderInclude = {
   items: true,
-  payment: true,
+  payment: {
+    include: {
+      events: { orderBy: { createdAt: "asc" as const } },
+      verifiedByUser: { select: { id: true, email: true, firstName: true, lastName: true } },
+    },
+  },
   deliveryArea: true,
   statusEvents: { orderBy: { createdAt: "asc" as const } },
 };
@@ -242,7 +247,7 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
           payment: {
             create: {
               method: input.paymentMethod,
-              status: "UNPAID",
+              status: input.paymentMethod === "PAYPAL" ? "PENDING" : "UNPAID",
             },
           },
           ...(coupon

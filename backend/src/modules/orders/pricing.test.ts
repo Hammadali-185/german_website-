@@ -158,7 +158,7 @@ describe("client prices", () => {
 
 describe("payment methods", () => {
   it("keeps cash available and does not pretend online payments are configured", () => {
-    const methods = describePaymentMethods({ paypal: false, card: false, sofort: false });
+    const methods = describePaymentMethods({ paypalReceiverEmail: "", card: false, sofort: false });
     expect(methods.find((method) => method.method === "CASH")?.available).toBe(true);
     expect(methods.filter((method) => method.method !== "CASH").every((method) => method.available === false)).toBe(true);
   });

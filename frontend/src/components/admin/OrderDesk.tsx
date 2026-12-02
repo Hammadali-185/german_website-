@@ -2,7 +2,7 @@
 
 import { api } from "@/lib/api";
 import { formatEuro } from "@/lib/format";
-import { adminStatusChoices, statusLabel } from "@pizzablitz/shared";
+import { ADMIN_STATUS_OPTIONS, adminStatusChoices, statusLabel } from "@pizzablitz/shared";
 import { useEffect, useState } from "react";
 
 type Queue = "all" | "pending" | "active" | "completed" | "rejected" | "cancelled";
@@ -39,7 +39,29 @@ export type DeskOrder = {
   createdAt: string;
   items: OrderItem[];
   deliveryArea?: { locality: string } | null;
-  payment?: { method: string; status: string; paidAt?: string | null } | null;
+  payment?: {
+    method: string;
+    status: string;
+    paidAt?: string | null;
+    providerReference?: string | null;
+    referenceSubmittedAt?: string | null;
+    verifiedAt?: string | null;
+    verifiedByUser?: { id: string; email: string; firstName: string; lastName: string } | null;
+    events?: { id: string; type: string; actorRole: string; detail: string | null; createdAt: string }[];
+  } | null;
+  paypalPayment?: {
+    mode: "manual";
+    receiverEmail: string;
+    currency: "EUR";
+    amountCents: number;
+    status: string;
+    transactionId?: string | null;
+    referenceSubmittedAt?: string | null;
+    verifiedAt?: string | null;
+    paidAt?: string | null;
+    verifiedBy?: { id: string; email: string; name: string } | null;
+    events?: { id: string; type: string; actorRole: string; detail: string | null; createdAt: string }[];
+  } | null;
   promisedAt?: string | null;
   statusEvents?: { id: string; status: string; createdAt: string }[];
 };
@@ -150,6 +172,26 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
     }
   }
 
+  async function verifyPaypal(id: string) {
+    setError("");
+    try {
+      const updated = await api<DeskOrder>(`/api/admin/orders/${id}/paypal/verify`, { method: "POST", body: JSON.stringify({ verified: true }) });
+      setSelected(updated);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Die PayPal-Zahlung wurde nicht bestätigt.");
+    }
+  }
+
+  async function failPaypal(id: string) {
+    setError("");
+    try {
+      const updated = await api<DeskOrder>(`/api/admin/orders/${id}/paypal/fail`, { method: "POST", body: JSON.stringify({ failed: true }) });
+      setSelected(updated);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Die PayPal-Zahlung wurde nicht als fehlgeschlagen markiert.");
+    }
+  }
+
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   return (
@@ -235,7 +277,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
           </table>
           {data && !data.items.length ? <p className="p-6 text-sm text-neutral-500">Keine Einträge für diese Auswahl.</p> : null}
         </div>
-        <OrderDetail order={selected} onStatus={updateStatus} onCollect={collectCash} />
+        <OrderDetail order={selected} onStatus={updateStatus} onCollect={collectCash} onVerifyPaypal={verifyPaypal} onFailPaypal={failPaypal} />
       </div>
       <div className="flex items-center justify-between text-sm">
         <p className="text-neutral-500">{data ? `${data.total} Einträge` : ""}</p>
@@ -249,8 +291,22 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
   );
 }
 
-function OrderDetail({ order, onStatus, onCollect }: { order: DeskOrder | null; onStatus: (id: string, status: string) => Promise<void>; onCollect: (id: string) => Promise<void> }) {
+function OrderDetail({
+  order,
+  onStatus,
+  onCollect,
+  onVerifyPaypal,
+  onFailPaypal,
+}: {
+  order: DeskOrder | null;
+  onStatus: (id: string, status: string) => Promise<void>;
+  onCollect: (id: string) => Promise<void>;
+  onVerifyPaypal: (id: string) => Promise<void>;
+  onFailPaypal: (id: string) => Promise<void>;
+}) {
   if (!order) return <aside className="rounded-xl border border-dashed border-neutral-300 bg-white p-4 text-sm text-neutral-500">Bestellung auswählen, um die Details zu sehen.</aside>;
+  const paypal = order.paypalPayment;
+  const payment = order.payment;
   return (
     <aside className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
       <h2 className="font-display text-2xl">{order.orderCode}</h2>
@@ -275,9 +331,50 @@ function OrderDetail({ order, onStatus, onCollect }: { order: DeskOrder | null; 
           <li key={item.id}>{item.quantity}× {item.productName} ({item.variantLabel}) · {formatEuro(item.lineTotalCents)}{item.customizationJson?.choices?.length ? ` · ${item.customizationJson.choices.map((choice) => choice.label).join(", ")}` : ""}{item.customizationJson?.extras?.length ? ` · ${item.customizationJson.extras.map((extra) => extra.name).join(", ")}` : ""}</li>
         ))}
       </ul>
-      <p className="mt-3 text-sm">Zahlung {paymentMethodLabel[order.payment?.method ?? ""] ?? order.payment?.method} · {paymentStatusLabel[order.payment?.status ?? ""] ?? order.payment?.status}{order.payment?.paidAt ? ` · ${berlinTime(order.payment.paidAt)}` : ""}</p>
-      {order.payment?.method === "CASH" && order.payment.status !== "PAID" && order.status !== "REJECTED" && order.status !== "CANCELLED" ? (
+      <p className="mt-3 text-sm">Zahlung {paymentMethodLabel[payment?.method ?? ""] ?? payment?.method} · {paymentStatusLabel[payment?.status ?? ""] ?? payment?.status}{payment?.paidAt ? ` · ${berlinTime(payment.paidAt)}` : ""}</p>
+      {payment?.method === "CASH" && payment.status !== "PAID" && order.status !== "REJECTED" && order.status !== "CANCELLED" ? (
         <button type="button" className="mt-2 rounded-lg bg-[#1C1F22] px-3 py-2 text-sm text-white" onClick={() => void onCollect(order.id)}>Als kassiert markieren</button>
+      ) : null}
+      {payment?.method === "PAYPAL" ? (
+        <div className="mt-3 space-y-2 rounded-lg border border-neutral-200 p-3 text-sm">
+          <p className="font-medium">PayPal (manuell)</p>
+          {paypal ? (
+            <>
+              <p>Sollbetrag: {formatEuro(paypal.amountCents)} {paypal.currency}</p>
+              <p>Empfänger: <span className="break-all">{paypal.receiverEmail}</span></p>
+            </>
+          ) : null}
+          <p>Transaktions-ID: {payment.providerReference || paypal?.transactionId || "— noch nicht gemeldet"}</p>
+          {payment.referenceSubmittedAt ? <p className="text-neutral-500">Gemeldet: {berlinTime(payment.referenceSubmittedAt)}</p> : null}
+          {payment.verifiedAt ? (
+            <p className="text-neutral-500">
+              Bestätigt: {berlinTime(payment.verifiedAt)}
+              {paypal?.verifiedBy ? ` · ${paypal.verifiedBy.name || paypal.verifiedBy.email}` : payment.verifiedByUser ? ` · ${payment.verifiedByUser.firstName} ${payment.verifiedByUser.lastName}` : ""}
+            </p>
+          ) : null}
+          {payment.status !== "PAID" && payment.status !== "FAILED" && order.status !== "REJECTED" && order.status !== "CANCELLED" ? (
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                disabled={!payment.providerReference && !paypal?.transactionId}
+                className="rounded-lg bg-[#1C1F22] px-3 py-2 text-sm text-white disabled:opacity-40"
+                onClick={() => void onVerifyPaypal(order.id)}
+              >
+                In PayPal geprüft · als bezahlt markieren
+              </button>
+              <button type="button" className="rounded-lg border border-neutral-300 px-3 py-2 text-sm" onClick={() => void onFailPaypal(order.id)}>
+                Als fehlgeschlagen markieren
+              </button>
+            </div>
+          ) : null}
+          {(paypal?.events ?? payment.events)?.length ? (
+            <ol className="space-y-1 pt-1 text-xs text-neutral-500">
+              {(paypal?.events ?? payment.events ?? []).map((event) => (
+                <li key={event.id}>{berlinTime(event.createdAt)} · {event.type}{event.detail ? ` · ${event.detail}` : ""}</li>
+              ))}
+            </ol>
+          ) : null}
+        </div>
       ) : null}
       {order.promisedAt ? <p className="mt-2 text-sm">Zusage bis {berlinTime(order.promisedAt)}</p> : null}
       <p className="text-sm">Zwischensumme {formatEuro(order.subtotalCents)}{order.discountCents ? ` · Gutschein ${order.couponCode ?? ""} −${formatEuro(order.discountCents)}` : ""} · Lieferung {formatEuro(order.deliveryFeeCents)} · Gesamt {formatEuro(order.totalCents)}</p>

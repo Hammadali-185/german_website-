@@ -69,13 +69,16 @@ function deliver(type: string, payload: unknown) {
   }
   if (type === "order.payment") {
     const body = payload as StatusPayload & { paymentStatus: string };
-    io.to("admin").emit("order:payment", {
+    const event = {
       eventId: body.eventId,
       orderId: body.orderId,
       status: body.status,
       fulfillment: body.fulfillment,
       publicNumber: body.publicNumber,
       paymentStatus: body.paymentStatus,
-    });
+    };
+    io.to(`order:${body.orderId}`).emit("order:payment", event);
+    if (body.userId) io.to(`user:${body.userId}`).emit("order:payment", event);
+    io.to("admin").emit("order:payment", event);
   }
 }

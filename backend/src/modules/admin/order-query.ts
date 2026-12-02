@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../database/prisma.js";
 import { HttpError } from "../../utils/http.js";
-import { presentOrder } from "../orders/orders.service.js";
+import { orderInclude, presentOrder } from "../orders/orders.service.js";
 import { SALES_EXCLUDED_STATUSES, addCalendarDays, berlinInstant, utcTimestamp } from "./reporting.js";
 
 export const DELIVERY_QUEUES = {
@@ -13,13 +13,6 @@ export const DELIVERY_QUEUES = {
 } as const;
 
 export type DeliveryQueue = keyof typeof DELIVERY_QUEUES | "all";
-
-const orderInclude = {
-  items: true,
-  payment: true,
-  deliveryArea: true,
-  statusEvents: { orderBy: { createdAt: "asc" as const } },
-};
 
 export type OrderListQuery = {
   q?: string;

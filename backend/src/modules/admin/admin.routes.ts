@@ -4,6 +4,7 @@ import { prisma } from "../../database/prisma.js";
 import { requireAdmin } from "../../middleware/auth.js";
 import { asyncRoute, HttpError } from "../../utils/http.js";
 import { listAdminNotifications, markAdminNotificationsRead } from "../orders/notifications.service.js";
+import { markPaypalPaymentFailed, verifyPaypalPayment, withPaypalPresentation } from "../payments/paypal-manual.service.js";
 import { collectCashPayment, presentOrder, updateOrderStatus } from "../orders/orders.service.js";
 import { getAnalytics } from "./analytics.service.js";
 import { couponRedemptions, deleteUnusedCoupon, listCoupons, normalizeCouponCode } from "./coupons.service.js";
@@ -253,7 +254,7 @@ adminRouter.get(
 adminRouter.get(
   "/orders/:id",
   asyncRoute(async (req, res) => {
-    res.json(await getAdminOrder(req.params.id));
+    res.json(withPaypalPresentation(await getAdminOrder(req.params.id)));
   }),
 );
 
@@ -271,7 +272,7 @@ adminRouter.patch(
   "/orders/:id",
   asyncRoute(async (req, res) => {
     const body = statusSchema.parse(req.body);
-    res.json(await updateOrderStatus(req.params.id, body.status));
+    res.json(withPaypalPresentation(await updateOrderStatus(req.params.id, body.status)));
   }),
 );
 
@@ -279,7 +280,23 @@ adminRouter.post(
   "/orders/:id/payment",
   asyncRoute(async (req, res) => {
     z.object({ collected: z.literal(true) }).parse(req.body);
-    res.json(await collectCashPayment(req.params.id));
+    res.json(withPaypalPresentation(await collectCashPayment(req.params.id)));
+  }),
+);
+
+adminRouter.post(
+  "/orders/:id/paypal/verify",
+  asyncRoute(async (req, res) => {
+    z.object({ verified: z.literal(true) }).parse(req.body);
+    res.json(await verifyPaypalPayment(req.params.id, req.user!.id));
+  }),
+);
+
+adminRouter.post(
+  "/orders/:id/paypal/fail",
+  asyncRoute(async (req, res) => {
+    z.object({ failed: z.literal(true) }).parse(req.body);
+    res.json(await markPaypalPaymentFailed(req.params.id, req.user!.id));
   }),
 );
 

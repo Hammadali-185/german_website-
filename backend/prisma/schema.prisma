@@ -79,6 +79,7 @@ model User {
   sessions      Session[]
   notifications Notification[]
   realtimeTickets RealtimeTicket[]
+  verifiedPayments Payment[] @relation("PaymentVerifiedBy")
 }
 
 model Session {
@@ -381,14 +382,32 @@ model OrderItem {
 }
 
 model Payment {
-  id                String        @id @default(cuid())
-  orderId           String        @unique
-  order             Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  method            PaymentMethod
-  status            PaymentStatus
-  providerReference String?
-  paidAt            DateTime?
-  createdAt         DateTime      @default(now())
+  id                   String         @id @default(cuid())
+  orderId              String         @unique
+  order                Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  method               PaymentMethod
+  status               PaymentStatus
+  providerReference    String?        @unique
+  referenceSubmittedAt DateTime?
+  verifiedAt           DateTime?
+  verifiedByUserId     String?
+  verifiedByUser       User?          @relation("PaymentVerifiedBy", fields: [verifiedByUserId], references: [id], onDelete: SetNull)
+  paidAt               DateTime?
+  createdAt            DateTime       @default(now())
+  events               PaymentEvent[]
+}
+
+model PaymentEvent {
+  id          String   @id @default(cuid())
+  paymentId   String
+  payment     Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  type        String
+  actorRole   String
+  actorUserId String?
+  detail      String?
+  createdAt   DateTime @default(now())
+
+  @@index([paymentId, createdAt])
 }
 
 model ContactMessage {

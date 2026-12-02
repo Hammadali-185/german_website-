@@ -4,6 +4,7 @@ import { prisma } from "../../database/prisma.js";
 import { asyncRoute } from "../../utils/http.js";
 import { requireUser } from "../../middleware/auth.js";
 import { orderLimiter } from "../../middleware/rateLimit.js";
+import { submitPaypalTransactionId, withPaypalPresentation } from "../payments/paypal-manual.service.js";
 import { contactSchema, orderSchema, quoteSchema } from "./orders.schema.js";
 import { listCustomerNotifications, markCustomerNotificationsRead } from "./notifications.service.js";
 import { createOrder, getOrderByTrackingToken, getOwnOrder, listOwnOrders, quoteOrder } from "./orders.service.js";
@@ -27,7 +28,7 @@ orderRouter.post(
   orderLimiter,
   asyncRoute(async (req, res) => {
     const order = await createOrder(orderSchema.parse(req.body), req.user?.id);
-    res.status(201).json(order);
+    res.status(201).json(withPaypalPresentation(order));
   }),
 );
 
@@ -35,7 +36,7 @@ orderRouter.get(
   "/orders/my-orders",
   requireUser,
   asyncRoute(async (req, res) => {
-    res.json(await listOwnOrders(req.user!.id));
+    res.json((await listOwnOrders(req.user!.id)).map((order) => withPaypalPresentation(order)));
   }),
 );
 
@@ -43,7 +44,21 @@ orderRouter.get(
   "/orders/track/:token",
   orderLimiter,
   asyncRoute(async (req, res) => {
-    res.json(await getOrderByTrackingToken(req.params.token));
+    res.json(withPaypalPresentation(await getOrderByTrackingToken(req.params.token)));
+  }),
+);
+
+orderRouter.post(
+  "/orders/track/:token/paypal-reference",
+  orderLimiter,
+  asyncRoute(async (req, res) => {
+    const body = z.object({ transactionId: z.string().min(1).max(80) }).parse(req.body);
+    res.json(
+      await submitPaypalTransactionId({
+        trackingToken: req.params.token,
+        transactionId: body.transactionId,
+      }),
+    );
   }),
 );
 
@@ -71,7 +86,7 @@ orderRouter.get(
   "/orders/:id",
   requireUser,
   asyncRoute(async (req, res) => {
-    res.json(await getOwnOrder(req.user!.id, req.params.id));
+    res.json(withPaypalPresentation(await getOwnOrder(req.user!.id, req.params.id)));
   }),
 );
 

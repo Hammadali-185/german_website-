@@ -93,7 +93,7 @@ describe("checkout validation", () => {
   });
 
   it("keeps cash available and the online methods unavailable without credentials", () => {
-    const methods = describePaymentMethods({ paypal: false, card: false, sofort: false });
+    const methods = describePaymentMethods({ paypalReceiverEmail: "", card: false, sofort: false });
     expect(methods.find((method) => method.method === "CASH")?.available).toBe(true);
     expect(methods.filter((method) => method.method !== "CASH").every((method) => method.available === false)).toBe(true);
   });
