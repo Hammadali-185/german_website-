@@ -2,6 +2,8 @@ import { z } from "zod";
 
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
+  // Prisma migrations/seed use DIRECT_URL; default to DATABASE_URL for local single-URL setups.
+  DIRECT_URL: z.string().min(1).optional(),
   PORT: z.coerce.number().default(4000),
   CLIENT_ORIGIN: z.string().default("http://localhost:3000"),
   DATA_DIR: z.string().default("../data"),
@@ -15,8 +17,10 @@ const schema = z.object({
   SOFORT_API_KEY: z.string().default(""),
 });
 
+const databaseUrl = process.env.DATABASE_URL;
 export const env = schema.parse({
-  DATABASE_URL: process.env.DATABASE_URL,
+  DATABASE_URL: databaseUrl,
+  DIRECT_URL: process.env.DIRECT_URL || databaseUrl,
   PORT: process.env.PORT,
   CLIENT_ORIGIN: process.env.CLIENT_ORIGIN,
   DATA_DIR: process.env.DATA_DIR,

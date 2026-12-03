@@ -63,6 +63,15 @@ textarea {
   animation: category-rail 28s linear infinite;
 }
 
+@media (min-width: 1024px) {
+  body {
+    background:
+      radial-gradient(1200px 520px at 0% -10%, rgba(14, 122, 95, 0.12), transparent 60%),
+      radial-gradient(900px 460px at 100% 0%, rgba(228, 177, 90, 0.16), transparent 55%),
+      #e7f0eb;
+  }
+}
+
 .category-rail:hover .category-rail-track,
 .category-rail:focus-within .category-rail-track {
   animation-play-state: paused;
