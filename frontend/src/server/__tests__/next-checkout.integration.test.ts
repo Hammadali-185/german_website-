@@ -109,7 +109,8 @@ describe("Next.js server checkout + sync (measured)", () => {
     timings.healthMs = Math.round(performance.now() - started);
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual({ ok: true, runtime: "next" });
+    expect(body.ok).toBe(true);
+    expect(body.runtime).toBe("next");
   });
 
   it("quotes and creates a delivery order with lowercase email and UNPAID cash", async () => {

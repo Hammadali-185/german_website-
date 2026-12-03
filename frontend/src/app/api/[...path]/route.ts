@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { issueCsrf } from "@/server/auth/cookies";
 import { apiRoute } from "@/server/http/api-route";
 import { dispatchApi } from "@/server/http/dispatch-api";
+import { healthResponse } from "@/server/http/health-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
   const path = pathFromParams(params.path);
   const join = path.join("/");
   if (join === "health") {
-    return NextResponse.json({ ok: true, runtime: "next" });
+    return healthResponse(req);
   }
   if (join === "auth/csrf") {
     const res = NextResponse.json({ csrfToken: "pending" });

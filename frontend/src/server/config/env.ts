@@ -29,12 +29,12 @@ export function getEnv(): ServerEnv {
     if (databaseUrl) {
       process.env.DATABASE_URL = databaseUrl;
     }
+    // Validate the *normalized* URL only — raw paste issues are fixed above.
     const issue = describeDatabaseUrlIssue(databaseUrl);
     if (issue) {
       throw new Error(issue);
     }
-    const directUrl =
-      normalizeDatabaseUrl(process.env.DIRECT_URL) || databaseUrl;
+    const directUrl = normalizeDatabaseUrl(process.env.DIRECT_URL) || databaseUrl;
     cached = schema.parse({
       DATABASE_URL: databaseUrl,
       DIRECT_URL: directUrl,

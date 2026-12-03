@@ -89,7 +89,8 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
   const q = () => Object.fromEntries(req.nextUrl.searchParams);
 
   if (method === "GET" && join === "health") {
-    return NextResponse.json({ ok: true, runtime: "next" });
+    const { healthResponse } = await import("@/server/http/health-response");
+    return healthResponse(req);
   }
 
   if (method === "GET" && join === "auth/csrf") {
