@@ -16,10 +16,11 @@ Public URL paths are unchanged.
 | `BACKEND_URL` | empty / unset |
 | `NEXT_PUBLIC_API_URL` | empty |
 | `NEXT_PUBLIC_SOCKET_URL` | empty |
-| `DATABASE_URL` | Neon **pooled** URL |
-| `DIRECT_URL` | Neon direct URL (migrate CLI) |
+| `DATABASE_URL` | Neon **pooled** URL (**required at build + runtime**) |
 | `SECURE_COOKIES` | `true` on HTTPS |
 | `DATA_DIR` | `../data` |
+
+Frontend Prisma no longer requires `DIRECT_URL` (migrate stays on backend). If the deploy log shows `Environment variable not found: DIRECT_URL` or Prisma/Neon errors during “Generating static pages”, set `DATABASE_URL` for the Production environment and enable it for **Build**.
 
 Local unit coverage:
 

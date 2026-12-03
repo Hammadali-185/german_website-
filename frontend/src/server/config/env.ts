@@ -2,6 +2,7 @@ import { z } from "zod";
 
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
+  /** Optional; unused by frontend runtime (migrations use backend Prisma). */
   DIRECT_URL: z.string().min(1).optional(),
   DATA_DIR: z.string().default("../data"),
   ADMIN_EMAIL: z.string().email().optional(),
