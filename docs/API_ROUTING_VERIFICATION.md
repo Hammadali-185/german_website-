@@ -3,7 +3,10 @@
 Use this checklist after deploying Next with **independent** API routing (no Express rewrite).  
 Do **not** treat this as cutover approval by itself.
 
-**Hobby plan note:** All `/api/*` handlers are served by a **single** catch-all Route Handler (`frontend/src/app/api/[...path]/route.ts`) so the deployment stays within Vercel’s 12 serverless-function limit. Public URL paths are unchanged.
+**Hobby plan note:** Stay within Vercel’s 12 serverless-function limit by:
+1. Serving all `/api/*` from one catch-all (`frontend/src/app/api/[...path]/route.ts`).
+2. **Not** using `force-dynamic` on the root layout — storefront pages use ISR (`revalidate = 60`) + cached catalog reads.
+Public URL paths are unchanged.
 
 ## Required Vercel env (names only — set in dashboard, not in this repo)
 

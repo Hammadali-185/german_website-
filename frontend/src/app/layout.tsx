@@ -43,7 +43,8 @@ export const metadata: Metadata = {
   },
 };
 
-export const dynamic = "force-dynamic";
+/** ISR — avoid force-dynamic on the root layout (Hobby plan ≤12 serverless functions). */
+export const revalidate = 60;
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const site = await loadSite();

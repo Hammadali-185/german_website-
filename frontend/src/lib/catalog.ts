@@ -1,9 +1,13 @@
+import { unstable_cache } from "next/cache";
 import { isRestaurantOpen, type OpeningHour } from "@pizzablitz/shared";
 import type { Category, Product, Restaurant, SiteContent } from "@/types/catalog";
 import { listDeliveryAreas } from "@/server/services/delivery/delivery.service";
 import { listCategories, listProducts } from "@/server/services/products/products.service";
 import { getLegal, getRestaurant } from "@/server/services/restaurant/restaurant.service";
 import { HttpError } from "@/server/utils/http";
+
+/** Shared ISR window for storefront SSR — keeps pages out of per-route serverless functions. */
+const CATALOG_REVALIDATE_SECONDS = 60;
 
 export class CatalogUnavailableError extends Error {
   readonly code = "CATALOG_UNAVAILABLE";
@@ -130,10 +134,47 @@ async function loadSiteFromDatabase(): Promise<SiteContent> {
   };
 }
 
+const getCachedSite = unstable_cache(
+  async () => loadSiteFromDatabase(),
+  ["pb-site-catalog"],
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: ["catalog"] },
+);
+
+const getCachedAreas = unstable_cache(
+  async () => {
+    const areas = await listDeliveryAreas();
+    return areas.map((area) => ({
+      id: area.id,
+      postalCode: area.postalCode,
+      locality: area.locality,
+      minimumOrderCents: area.minimumOrderCents,
+      deliveryFeeCents: area.deliveryFeeCents,
+    }));
+  },
+  ["pb-delivery-areas"],
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: ["catalog"] },
+);
+
+const getCachedLegal = unstable_cache(
+  async (page: "impressum" | "agb" | "datenschutz" | "allergene") => getLegal(page),
+  ["pb-legal-page"],
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: ["catalog"] },
+);
+
+function isMissingNextCache(error: unknown) {
+  return error instanceof Error && error.message.includes("incrementalCache missing");
+}
+
 /** SSR catalog: Prisma/Neon only — no Express HTTP and no production file-* fallback. */
 export async function loadSite(): Promise<SiteContent> {
   try {
-    return await loadSiteFromDatabase();
+    try {
+      return await getCachedSite();
+    } catch (error) {
+      // Vitest has no Next incremental cache — fall through to direct DB read.
+      if (isMissingNextCache(error)) return await loadSiteFromDatabase();
+      throw error;
+    }
   } catch (error) {
     if (error instanceof CatalogUnavailableError) throw error;
     if (error instanceof HttpError) {
@@ -146,14 +187,21 @@ export async function loadSite(): Promise<SiteContent> {
 
 export async function loadAreas() {
   try {
-    const areas = await listDeliveryAreas();
-    return areas.map((area) => ({
-      id: area.id,
-      postalCode: area.postalCode,
-      locality: area.locality,
-      minimumOrderCents: area.minimumOrderCents,
-      deliveryFeeCents: area.deliveryFeeCents,
-    }));
+    try {
+      return await getCachedAreas();
+    } catch (error) {
+      if (isMissingNextCache(error)) {
+        const areas = await listDeliveryAreas();
+        return areas.map((area) => ({
+          id: area.id,
+          postalCode: area.postalCode,
+          locality: area.locality,
+          minimumOrderCents: area.minimumOrderCents,
+          deliveryFeeCents: area.deliveryFeeCents,
+        }));
+      }
+      throw error;
+    }
   } catch (error) {
     if (error instanceof CatalogUnavailableError) throw error;
     const detail = error instanceof Error ? error.message : "Unbekannter Fehler";
@@ -163,7 +211,12 @@ export async function loadAreas() {
 
 export async function loadLegal(page: "impressum" | "agb" | "datenschutz" | "allergene") {
   try {
-    return await getLegal(page);
+    try {
+      return await getCachedLegal(page);
+    } catch (error) {
+      if (isMissingNextCache(error)) return await getLegal(page);
+      throw error;
+    }
   } catch (error) {
     if (error instanceof HttpError) throw error;
     const detail = error instanceof Error ? error.message : "Unbekannter Fehler";
