@@ -1,6 +1,7 @@
 "use client";
 
 import { CartDrawer } from "@/components/cart/CartPanel";
+import { cartPersistHasHydrated, onCartPersistHydration } from "@/lib/cart-persist";
 import { formatEuro } from "@/lib/format";
 import type { Restaurant } from "@/types/catalog";
 import { Menu, ShoppingBag, UserRound, X } from "lucide-react";
@@ -42,8 +43,8 @@ export function SiteHeader({ restaurant }: { restaurant: Restaurant }) {
   }, []);
 
   useEffect(() => {
-    setCartReady(useCart.persist.hasHydrated());
-    return useCart.persist.onFinishHydration(() => setCartReady(true));
+    setCartReady(cartPersistHasHydrated());
+    return onCartPersistHydration(() => setCartReady(true));
   }, []);
 
   useEffect(() => {

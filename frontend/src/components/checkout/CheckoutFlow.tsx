@@ -4,7 +4,8 @@ import { CartCatalogSync } from "@/components/cart/CartCatalogSync";
 import { AddressLookup, type AddressSuggestion } from "@/components/delivery/AddressLookup";
 import { PaypalManualPanel, type PaypalManualInfo } from "@/components/payments/PaypalManualPanel";
 import { api } from "@/lib/api";
-import { openSocket, type LiveSocket } from "@/lib/realtime";
+import { cartPersistHasHydrated, onCartPersistHydration } from "@/lib/cart-persist";
+import { startPolling } from "@/lib/order-sync-client";
 import { formatEuro } from "@/lib/format";
 import { priceCartLine, useCart } from "@/store/cart";
 import type { Restaurant } from "@/types/catalog";
@@ -65,66 +66,50 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
   const [trackingToken, setTrackingToken] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const idempotencyKey = useRef(crypto.randomUUID());
+  const [quoting, setQuoting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const busy = quoting || submitting;
   const selectedPaypal = methods.find((method) => method.method === "PAYPAL" && method.available);
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + priceCartLine(line).lineTotalCents, 0), [lines]);
   const postalMatches = areas.filter((area) => area.postalCode === address.postalCode);
   const areaChoices = postalMatches;
 
   useEffect(() => {
-    setHydrated(useCart.persist.hasHydrated());
-    return useCart.persist.onFinishHydration(() => setHydrated(true));
+    setHydrated(cartPersistHasHydrated());
+    return onCartPersistHydration(() => setHydrated(true));
   }, []);
 
   useEffect(() => {
     if (!trackingToken || !orderId) return;
-    let stopped = false;
-    let socket: LiveSocket | null = null;
-    let poll = 0;
-    const refresh = async () => {
-      try {
-        const order = await api<PlacedOrder>(`/api/orders/track/${trackingToken}`);
-        if (stopped) return;
-        setOrderStatus(order.status);
-        setPaymentStatus(order.payment?.status ?? null);
-        if (order.paypalPayment) setPaypalInfo(order.paypalPayment);
-      } catch {
-        // The confirmation stays visible if a status refresh fails.
-      }
-    };
-    const startPoll = () => {
-      if (!poll) poll = window.setInterval(() => void refresh(), 15000);
-    };
-    socket = openSocket({ trackingToken });
-    socket.on("connect", () => {
-      setLive(true);
-      if (poll) window.clearInterval(poll);
-      poll = 0;
-      void refresh();
-      socket?.emit("order:watch", { orderId, trackingToken });
-    });
-    socket.on("disconnect", () => {
-      setLive(false);
-      void refresh();
-      startPoll();
-    });
-    socket.on("connect_error", () => {
-      setLive(false);
-      startPoll();
-    });
-    socket.on("order:status", (event: { orderId: string; status: string }) => {
-      if (event.orderId === orderId) setOrderStatus(event.status);
-    });
-    socket.on("order:payment", (event: { orderId: string; paymentStatus: string }) => {
-      if (event.orderId === orderId) {
-        setPaymentStatus(event.paymentStatus);
-        void refresh();
-      }
+    let since: string | null = null;
+    let sinceId: string | null = null;
+    const terminal = new Set(["COMPLETED", "REJECTED", "CANCELLED", "DELIVERED"]);
+    setLive(true);
+    const stop = startPolling({
+      intervalMs: 5000,
+      hiddenIntervalMs: 20000,
+      onTick: async (signal) => {
+        const params = new URLSearchParams();
+        if (since) params.set("since", since);
+        if (sinceId) params.set("sinceId", sinceId);
+        const data = await api<{
+          item: PlacedOrder | null;
+          changed: boolean;
+          nextSince: string;
+          nextSinceId: string;
+        }>(`/api/orders/track/${trackingToken}/sync?${params}`, { signal });
+        since = data.nextSince;
+        sinceId = data.nextSinceId;
+        if (data.changed && data.item) {
+          setOrderStatus(data.item.status);
+          setPaymentStatus(data.item.payment?.status ?? null);
+          if (data.item.paypalPayment) setPaypalInfo(data.item.paypalPayment);
+          if (terminal.has(data.item.status)) setLive(false);
+        }
+      },
     });
     return () => {
-      stopped = true;
-      if (poll) window.clearInterval(poll);
-      socket?.disconnect();
+      stop();
       setLive(false);
     };
   }, [trackingToken, orderId]);
@@ -139,6 +124,8 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
   }, []);
 
   async function review() {
+    if (busy) return;
+    setQuoting(true);
     setError("");
     try {
       const next = await api<Quote>("/api/orders/quote", {
@@ -163,10 +150,13 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
       setStep(5);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Die Bestellung kann nicht berechnet werden.");
+    } finally {
+      setQuoting(false);
     }
   }
 
   async function confirm() {
+    if (busy) return;
     setSubmitting(true);
     setError("");
     try {
@@ -199,7 +189,12 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
       setTrackingToken(order.trackingToken ?? null);
       clear();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Die Bestellung wurde nicht gespeichert.");
+      // Cart is intentionally left intact until a successful create.
+      setError(
+        caught instanceof Error
+          ? `${caught.message} Deine Auswahl bleibt gespeichert — bitte erneut versuchen.`
+          : "Die Bestellung wurde nicht gespeichert. Deine Auswahl bleibt gespeichert — bitte erneut versuchen.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -394,6 +389,11 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
           </div>
         ) : null}
 
+        {busy ? (
+          <p className="mt-4 text-sm text-mute" role="status" aria-live="polite">
+            {quoting ? "Summe wird berechnet…" : "Bestellung wird gespeichert…"} Das kann bei der ersten Anfrage etwas dauern — bitte warten, die Seite ist nicht abgestürzt.
+          </p>
+        ) : null}
         {error ? <p className="mt-4 text-sm text-brand">{error}</p> : null}
         <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row">
           {step > 0 ? <button type="button" className="min-h-12 border border-ink/15 px-4 sm:w-auto" onClick={() => setStep((value) => value - 1)}>Zurück</button> : null}
@@ -450,19 +450,28 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
               Weiter
             </button>
           ) : null}
-          {step === 4 ? <button type="button" className="min-h-12 bg-ink px-4 text-cream" onClick={() => void review()}>Summe prüfen</button> : null}
+          {step === 4 ? (
+            <button
+              type="button"
+              disabled={busy}
+              className="min-h-12 bg-ink px-4 text-cream disabled:opacity-40"
+              onClick={() => void review()}
+            >
+              {quoting ? "Wird berechnet…" : "Summe prüfen"}
+            </button>
+          ) : null}
           {step === 5 ? (
             <button
               type="button"
               disabled={
-                submitting ||
+                busy ||
                 !restaurant.open ||
                 lines.some((line) => !line.orderingEnabled || line.productId.startsWith("file-") || line.variantId.startsWith("file-"))
               }
               className="min-h-12 bg-brand px-4 text-white disabled:opacity-40"
               onClick={() => void confirm()}
             >
-              {submitting ? "Wird gespeichert" : "Verbindlich bestellen"}
+              {submitting ? "Wird gespeichert…" : "Verbindlich bestellen"}
             </button>
           ) : null}
         </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { cartPersistHasHydrated, onCartPersistHydration } from "@/lib/cart-persist";
 import { lineNeedsCatalogSync, syncCartLinesWithApi } from "@/lib/cart-sync";
 import { useCart } from "@/store/cart";
 import { useEffect, useRef, useState } from "react";
@@ -8,12 +9,13 @@ import { useEffect, useRef, useState } from "react";
 export function CartCatalogSync() {
   const lines = useCart((state) => state.lines);
   const replaceLines = useCart((state) => state.replaceLines);
-  const [ready, setReady] = useState(() => useCart.persist.hasHydrated());
+  // Always start false so SSR and the first client paint match (no persist access on server).
+  const [ready, setReady] = useState(false);
   const syncing = useRef(false);
 
   useEffect(() => {
-    setReady(useCart.persist.hasHydrated());
-    return useCart.persist.onFinishHydration(() => setReady(true));
+    setReady(cartPersistHasHydrated());
+    return onCartPersistHydration(() => setReady(true));
   }, []);
 
   useEffect(() => {

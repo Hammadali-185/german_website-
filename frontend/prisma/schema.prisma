@@ -1,0 +1,428 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+enum FulfillmentType {
+  DELIVERY
+  PICKUP
+}
+
+enum OrderStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  PREPARING
+  OUT_FOR_DELIVERY
+  READY_FOR_PICKUP
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  PAYPAL
+  CARD
+  SOFORT
+}
+
+enum PaymentStatus {
+  UNPAID
+  NOT_CONFIGURED
+  PENDING
+  PAID
+  FAILED
+}
+
+enum CouponType {
+  PERCENT
+  FIXED
+}
+
+enum NotificationAudience {
+  CUSTOMER
+  ADMIN
+}
+
+enum ServiceDay {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+  HOLIDAY
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  phone        String    @default("")
+  role         Role      @default(CUSTOMER)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  addresses     Address[]
+  orders        Order[]
+  sessions      Session[]
+  notifications Notification[]
+  realtimeTickets RealtimeTicket[]
+  verifiedPayments Payment[] @relation("PaymentVerifiedBy")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Address {
+  id         String  @id @default(cuid())
+  userId     String
+  user       User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label      String  @default("Zuhause")
+  street     String
+  postalCode String
+  city       String
+  extra      String  @default("")
+}
+
+model Restaurant {
+  id                  String         @id @default(cuid())
+  legalName           String
+  tradeName           String
+  publicName          String
+  ownerName           String
+  street              String
+  postalCode          String
+  city                String
+  country             String
+  phone               String
+  phoneInternational  String
+  fax                 String
+  faxInternational    String
+  email               String?
+  website             String
+  facebookUrl         String?
+  latitude            Float
+  longitude           Float
+  logo                String
+  yearsClaim          String
+  timezone            String
+  pickupMinimumCents    Int            @default(0)
+  preparationMinutes    Int?
+  deliveryMinutesPerKm  Int?
+  holidayMode           Boolean        @default(false)
+  hours               OpeningHours[]
+}
+
+model OpeningHours {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  day          ServiceDay
+  label        String
+  opens        String
+  closes       String
+
+  @@unique([restaurantId, day])
+}
+
+model DeliveryArea {
+  id                 String  @id @default(cuid())
+  postalCode         String
+  locality           String
+  externalId         String  @unique
+  minimumOrderCents  Int
+  deliveryFeeCents   Int?
+  active             Boolean @default(true)
+  orders             Order[]
+}
+
+model Category {
+  id              String    @id @default(cuid())
+  slug            String    @unique
+  name            String
+  image           String?
+  sortOrder       Int       @default(0)
+  publishedCount  Int       @default(0)
+  products        Product[]
+}
+
+model Product {
+  id               String           @id @default(cuid())
+  sku              String
+  name             String
+  description      String           @db.Text
+  image            String?
+  allergenCodes    String           @default("")
+  available        Boolean          @default(true)
+  isOffer          Boolean          @default(false)
+  sortOrder        Int              @default(0)
+  sourceProductId  String?
+  categoryId       String
+  category         Category         @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  variants         ProductVariant[]
+
+  @@unique([categoryId, sku])
+  @@index([categoryId])
+}
+
+model ProductVariant {
+  id                  String        @id @default(cuid())
+  productId           String
+  product             Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sourcePriceId       String
+  label               String
+  detail              String        @default("")
+  priceCents          Int
+  includedExtraCount  Int           @default(0)
+  sortOrder           Int           @default(0)
+  choiceGroups        ChoiceGroup[]
+  extraPrices         VariantExtra[]
+
+  @@unique([productId, sourcePriceId])
+}
+
+model ChoiceGroup {
+  id             String         @id @default(cuid())
+  variantId      String
+  variant        ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  sourceKey      String
+  name           String
+  required       Boolean        @default(true)
+  selectionType  String
+  sortOrder      Int            @default(0)
+  options        ChoiceOption[]
+}
+
+model ChoiceOption {
+  id         String      @id @default(cuid())
+  groupId    String
+  group      ChoiceGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  label      String
+  priceCents Int
+  sortOrder  Int         @default(0)
+}
+
+model Extra {
+  id            String         @id @default(cuid())
+  sourceExtraId String         @unique
+  name          String
+  prices        VariantExtra[]
+}
+
+model VariantExtra {
+  variantId  String
+  extraId    String
+  priceCents Int
+  variant    ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  extra      Extra          @relation(fields: [extraId], references: [id], onDelete: Cascade)
+
+  @@id([variantId, extraId])
+}
+
+model Coupon {
+  id                    String             @id @default(cuid())
+  code                  String             @unique
+  type                  CouponType
+  percentOff            Int?
+  amountOffCents        Int?
+  minimumSubtotalCents  Int                @default(0)
+  startsAt              DateTime?
+  endsAt                DateTime?
+  active                Boolean            @default(true)
+  maxRedemptions        Int?
+  perCustomerLimit      Int?
+  createdAt             DateTime           @default(now())
+  redemptions           CouponRedemption[]
+}
+
+model CouponRedemption {
+  id             String   @id @default(cuid())
+  couponId       String
+  coupon         Coupon   @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  orderId        String   @unique
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  codeSnapshot   String
+  summary        String
+  discountCents  Int
+  customerKey    String
+  createdAt      DateTime @default(now())
+
+  @@index([couponId, customerKey])
+}
+
+model Promotion {
+  id                  String  @id @default(cuid())
+  slug                String  @unique
+  title               String
+  body                String  @db.Text
+  active              Boolean @default(true)
+  phoneOnly           Boolean @default(false)
+  minimumOrderCents   Int?
+}
+
+model Order {
+  id                 String          @id @default(cuid())
+  publicNumber       Int             @unique @default(autoincrement())
+  trackingTokenHash  String?         @unique
+  userId             String?
+  user               User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  status             OrderStatus     @default(PENDING)
+  fulfillment        FulfillmentType
+  customerFirstName  String
+  customerLastName   String
+  customerEmail      String?
+  customerPhone      String
+  idempotencyKey     String?         @unique
+  street             String          @default("")
+  postalCode         String          @default("")
+  city               String          @default("")
+  latitude           Float?
+  longitude          Float?
+  distanceKm         Float?
+  deliveryAreaId     String?
+  deliveryArea       DeliveryArea?   @relation(fields: [deliveryAreaId], references: [id], onDelete: SetNull)
+  notes              String          @default("")
+  subtotalCents      Int
+  discountCents      Int             @default(0)
+  couponCode         String?
+  couponSummary      String?
+  deliveryFeeCents   Int
+  totalCents         Int
+  minimumOrderCents  Int
+  promisedAt         DateTime?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  items              OrderItem[]
+  payment            Payment?
+  couponRedemption   CouponRedemption?
+  statusEvents       OrderStatusEvent[]
+  notifications      Notification[]
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@index([status, createdAt])
+  @@index([fulfillment, createdAt])
+}
+
+model RealtimeOutbox {
+  id          String    @id @default(cuid())
+  type        String
+  payload     Json
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt, createdAt])
+}
+
+model RealtimeTicket {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model OrderStatusEvent {
+  id        String      @id @default(cuid())
+  orderId   String
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status    OrderStatus
+  createdAt DateTime    @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+model Notification {
+  id        String               @id @default(cuid())
+  audience  NotificationAudience
+  userId    String?
+  user      User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId   String?
+  order     Order?               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  readAt    DateTime?
+  createdAt DateTime             @default(now())
+
+  @@index([userId, readAt, createdAt])
+  @@index([audience, readAt, createdAt])
+}
+
+model OrderItem {
+  id                  String @id @default(cuid())
+  orderId             String
+  order               Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sku                 String
+  productName         String
+  variantLabel        String
+  variantDetail       String @default("")
+  unitPriceCents      Int
+  quantity            Int
+  lineTotalCents      Int
+  customizationJson   Json
+}
+
+model Payment {
+  id                   String         @id @default(cuid())
+  orderId              String         @unique
+  order                Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  method               PaymentMethod
+  status               PaymentStatus
+  providerReference    String?        @unique
+  referenceSubmittedAt DateTime?
+  verifiedAt           DateTime?
+  verifiedByUserId     String?
+  verifiedByUser       User?          @relation("PaymentVerifiedBy", fields: [verifiedByUserId], references: [id], onDelete: SetNull)
+  paidAt               DateTime?
+  createdAt            DateTime       @default(now())
+  events               PaymentEvent[]
+}
+
+model PaymentEvent {
+  id          String   @id @default(cuid())
+  paymentId   String
+  payment     Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  type        String
+  actorRole   String
+  actorUserId String?
+  detail      String?
+  createdAt   DateTime @default(now())
+
+  @@index([paymentId, createdAt])
+}
+
+model ContactMessage {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  message   String   @db.Text
+  createdAt DateTime @default(now())
+  read      Boolean  @default(false)
+}
+
+/// Shared rate-limit counters for serverless (Vercel) instances. Additive; no existing data impacted.
+model RateLimitBucket {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+}

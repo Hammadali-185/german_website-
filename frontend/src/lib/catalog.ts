@@ -1,39 +1,17 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { isRestaurantOpen, resolveProductImage, type OpeningHour } from "@pizzablitz/shared";
-import type { Category, Product, Restaurant, SiteContent, Variant } from "@/types/catalog";
+import { isRestaurantOpen, type OpeningHour } from "@pizzablitz/shared";
+import type { Category, Product, Restaurant, SiteContent } from "@/types/catalog";
+import { listDeliveryAreas } from "@/server/services/delivery/delivery.service";
+import { listCategories, listProducts } from "@/server/services/products/products.service";
+import { getLegal, getRestaurant } from "@/server/services/restaurant/restaurant.service";
+import { HttpError } from "@/server/utils/http";
 
-import { backendOrigin } from "./public-url";
+export class CatalogUnavailableError extends Error {
+  readonly code = "CATALOG_UNAVAILABLE";
 
-const dataDir = path.join(process.cwd(), "..", "data");
-
-function catalogOrigins() {
-  const preferred = backendOrigin();
-  return [...new Set([preferred, "http://127.0.0.1:4000", "http://localhost:4000"].filter(Boolean))];
-}
-
-async function fetchJson(url: string, signal: AbortSignal) {
-  const response = await fetch(url, { cache: "no-store", signal });
-  return response;
-}
-
-function withResolvedImage<T extends { sku: string; name: string; description?: string; isOffer: boolean; image: string | null; category: { slug: string } }>(product: T): T {
-  return {
-    ...product,
-    image:
-      resolveProductImage({
-        sku: product.sku,
-        name: product.name,
-        description: product.description ?? "",
-        categorySlug: product.category.slug,
-        isOffer: product.isOffer,
-        storedImage: product.image,
-      }) ?? product.image,
-  };
-}
-
-async function readJson<T>(name: string): Promise<T> {
-  return JSON.parse(await readFile(path.join(dataDir, name), "utf8")) as T;
+  constructor(message = "Speisekarte und Restaurantdaten sind derzeit nicht verfügbar.") {
+    super(message);
+    this.name = "CatalogUnavailableError";
+  }
 }
 
 function withOpen(restaurant: Omit<Restaurant, "open">): Restaurant {
@@ -43,167 +21,152 @@ function withOpen(restaurant: Omit<Restaurant, "open">): Restaurant {
   };
 }
 
-function fromFileProduct(product: {
-  sku: string;
-  name: string;
-  description: string;
-  allergenCodes?: string;
-  categorySlug: string;
-  isOffer: boolean;
-  variants: {
-    label: string;
-    detail: string;
-    priceCents: number;
-    sourcePriceId: string | null;
-    includedExtraCount: number;
-    sortOrder: number;
-    choiceGroups: { name: string; required: boolean; selectionType: string; options: { label: string; priceCents: number }[] }[];
-    sourceProductId?: string;
-    extras: { sourceExtraId: string; name: string; priceCents: number }[];
-  }[];
-}, categories: Category[], productIndex: number): Product {
-  const category = categories.find((entry) => entry.slug === product.categorySlug);
-  const sourceProductId = product.variants.find((variant) => variant.sourceProductId)?.sourceProductId ?? String(productIndex);
-  const variants: Variant[] = product.variants.map((variant, index) => ({
-    id: `file-${product.categorySlug}-${product.sku}-${sourceProductId}-${variant.sourcePriceId ?? index}`,
-    label: variant.label,
-    detail: variant.detail,
-    priceCents: variant.priceCents,
-    includedExtraCount: variant.includedExtraCount ?? 0,
-    choiceGroups: (variant.choiceGroups ?? []).map((group, groupIndex) => ({
-      id: `file-${product.sku}-group-${groupIndex}`,
-      name: group.name,
-      required: group.required,
-      selectionType: group.selectionType,
-      options: group.options.map((option, optionIndex) => ({
-        id: `file-${product.sku}-option-${groupIndex}-${optionIndex}`,
-        label: option.label,
-        priceCents: option.priceCents,
-      })),
+function mapRestaurant(raw: Awaited<ReturnType<typeof getRestaurant>>): Restaurant {
+  const announcement = raw.announcement
+    ? {
+        slug: raw.announcement.slug,
+        title: raw.announcement.title,
+        body: raw.announcement.body,
+        active: raw.announcement.active,
+        phoneOnly: raw.announcement.phoneOnly,
+        minimumOrderCents: raw.announcement.minimumOrderCents,
+      }
+    : null;
+
+  return withOpen({
+    publicName: raw.publicName,
+    tradeName: raw.tradeName,
+    legalName: raw.legalName,
+    ownerName: raw.ownerName,
+    street: raw.street,
+    postalCode: raw.postalCode,
+    city: raw.city,
+    phone: raw.phone,
+    phoneInternational: raw.phoneInternational,
+    fax: raw.fax,
+    faxInternational: raw.faxInternational,
+    email: raw.email,
+    facebookUrl: raw.facebookUrl,
+    website: raw.website,
+    latitude: raw.latitude,
+    longitude: raw.longitude,
+    logo: raw.logo,
+    yearsClaim: raw.yearsClaim,
+    timezone: raw.timezone,
+    pickupMinimumCents: raw.pickupMinimumCents,
+    holidayMode: raw.holidayMode,
+    hours: raw.hours.map((hour) => ({
+      id: hour.id,
+      day: hour.day,
+      label: hour.label,
+      opens: hour.opens,
+      closes: hour.closes,
     })),
-    extras: (variant.extras ?? []).map((extra) => ({
-      id: `file-${product.sku}-extra-${extra.sourceExtraId}`,
-      name: extra.name,
-      priceCents: extra.priceCents,
-    })),
+    announcement,
+  });
+}
+
+async function loadSiteFromDatabase(): Promise<SiteContent> {
+  const [restaurantRaw, categoriesRaw, productsRaw] = await Promise.all([
+    getRestaurant(),
+    listCategories(),
+    listProducts({ full: true }),
+  ]);
+
+  if (!productsRaw.length) {
+    throw new CatalogUnavailableError("Der Produktkatalog ist leer oder noch nicht geladen.");
+  }
+
+  const categories: Category[] = categoriesRaw.map((category) => ({
+    id: category.id,
+    slug: category.slug,
+    name: category.name,
+    image: category.image,
+    sortOrder: category.sortOrder,
+    publishedCount: category.publishedCount,
   }));
-  return {
-    id: `file-${product.categorySlug}-${product.sku}-${sourceProductId}`,
-    sku: product.sku,
-    name: product.name,
-    description: product.description,
-    allergenCodes: product.allergenCodes ?? "",
-    available: true,
-    isOffer: product.isOffer,
-    image:
-      resolveProductImage({
-        sku: product.sku,
-        name: product.name,
-        description: product.description,
-        categorySlug: product.categorySlug,
-        isOffer: product.isOffer,
-      }) ?? category?.image ?? null,
-    category: { slug: product.categorySlug, name: category?.name ?? product.categorySlug },
-    fromPriceCents: Math.min(...variants.map((variant) => variant.priceCents)),
-    customizable: variants.length > 1 || variants.some((variant) => variant.choiceGroups.length > 0 || variant.extras.length > 0),
-    orderingEnabled: false,
-    variants,
-  };
-}
 
-async function loadFromFiles(): Promise<SiteContent> {
-  const [restaurant, categories, products, hours] = await Promise.all([
-    readJson<Omit<Restaurant, "open" | "hours" | "holidayMode"> & { announcement: Restaurant["announcement"] }>("restaurant.json"),
-    readJson<Category[]>("categories.json"),
-    readJson<Parameters<typeof fromFileProduct>[0][]>("products.json"),
-    readJson<Restaurant["hours"]>("opening-hours.json"),
-  ]);
-  return {
-    source: "file",
-    restaurant: withOpen({ ...restaurant, holidayMode: false, hours, email: restaurant.email ?? null }),
-    categories,
-    products: products.map((product, index) => fromFileProduct(product, categories, index)),
-  };
-}
+  // `full: true` returns detail variants (choiceGroups/extras); narrow for TypeScript.
+  const products: Product[] = productsRaw.map((product) => {
+    const variants = product.variants as Product["variants"];
+    return {
+      id: product.id,
+      sku: product.sku,
+      name: product.name,
+      description: product.description,
+      allergenCodes: product.allergenCodes,
+      available: product.available,
+      isOffer: product.isOffer,
+      image: product.image,
+      category: { slug: product.category.slug, name: product.category.name },
+      fromPriceCents: product.fromPriceCents,
+      customizable:
+        "customizable" in product && typeof product.customizable === "boolean"
+          ? product.customizable
+          : variants.length > 1 ||
+            variants.some((variant) => variant.choiceGroups.length > 0 || variant.extras.length > 0),
+      orderingEnabled: true,
+      variants: variants.map((variant) => ({
+        id: variant.id,
+        label: variant.label,
+        detail: variant.detail,
+        priceCents: variant.priceCents,
+        includedExtraCount: variant.includedExtraCount,
+        choiceGroups: variant.choiceGroups,
+        extras: variant.extras.map((extra) => ({
+          id: extra.id,
+          name: extra.name,
+          priceCents: extra.priceCents,
+        })),
+      })),
+    };
+  });
 
-async function loadSiteFromOrigin(origin: string): Promise<SiteContent | null> {
-  const signal = AbortSignal.timeout(12_000);
-  const [restaurantRes, categoryRes, productRes] = await Promise.all([
-    fetchJson(`${origin}/api/restaurant`, signal),
-    fetchJson(`${origin}/api/categories`, signal),
-    fetchJson(`${origin}/api/products?full=true`, signal),
-  ]);
-  if (!restaurantRes.ok || !categoryRes.ok || !productRes.ok) return null;
-  const restaurant = await restaurantRes.json();
-  const categories = (await categoryRes.json()) as Category[];
-  const products = (await productRes.json()) as Product[];
   return {
     source: "api",
-    restaurant: withOpen(restaurant),
+    restaurant: mapRestaurant(restaurantRaw),
     categories,
-    // API catalog rows always carry database IDs; never leave orderingEnabled undefined.
-    products: products.map((product) => ({
-      ...withResolvedImage(product),
-      orderingEnabled: true,
-      id: product.id,
-      variants: product.variants,
-    })),
+    products,
   };
 }
 
+/** SSR catalog: Prisma/Neon only — no Express HTTP and no production file-* fallback. */
 export async function loadSite(): Promise<SiteContent> {
-  for (const origin of catalogOrigins()) {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        const site = await loadSiteFromOrigin(origin);
-        if (site?.products.length) return site;
-      } catch {
-        // Try the next origin/attempt; file fallback stays last resort only.
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
+  try {
+    return await loadSiteFromDatabase();
+  } catch (error) {
+    if (error instanceof CatalogUnavailableError) throw error;
+    if (error instanceof HttpError) {
+      throw new CatalogUnavailableError(error.message);
     }
+    const detail = error instanceof Error ? error.message : "Unbekannter Fehler";
+    throw new CatalogUnavailableError(`Speisekarte konnte nicht geladen werden (${detail}).`);
   }
-  return loadFromFiles();
 }
 
 export async function loadAreas() {
-  for (const origin of catalogOrigins()) {
-    try {
-      const response = await fetchJson(`${origin}/api/delivery/areas`, AbortSignal.timeout(8_000));
-      if (response.ok) {
-        return (await response.json()) as {
-          id: string;
-          postalCode: string;
-          locality: string;
-          minimumOrderCents: number;
-          deliveryFeeCents: number | null;
-        }[];
-      }
-    } catch {
-      // Try the next origin.
-    }
+  try {
+    const areas = await listDeliveryAreas();
+    return areas.map((area) => ({
+      id: area.id,
+      postalCode: area.postalCode,
+      locality: area.locality,
+      minimumOrderCents: area.minimumOrderCents,
+      deliveryFeeCents: area.deliveryFeeCents,
+    }));
+  } catch (error) {
+    if (error instanceof CatalogUnavailableError) throw error;
+    const detail = error instanceof Error ? error.message : "Unbekannter Fehler";
+    throw new CatalogUnavailableError(`Liefergebiete konnten nicht geladen werden (${detail}).`);
   }
-  const areas = await readJson<{ postalCode: string; locality: string; externalId: string; minimumOrderCents: number; deliveryFeeCents: number | null }[]>("delivery-areas.json");
-  return areas.map((area) => ({ ...area, id: area.externalId }));
-}
-
-function cleanLegal(heading: string, content: string) {
-  const withoutFooter = content.split(/Mein Konto/i)[0] ?? content;
-  const first = withoutFooter.indexOf(heading);
-  const second = first >= 0 ? withoutFooter.indexOf(heading, first + heading.length) : -1;
-  return (second >= 0 ? withoutFooter.slice(second) : first >= 0 ? withoutFooter.slice(first) : withoutFooter).trim();
 }
 
 export async function loadLegal(page: "impressum" | "agb" | "datenschutz" | "allergene") {
-  for (const origin of catalogOrigins()) {
-    try {
-      const response = await fetchJson(`${origin}/api/legal/${page}`, AbortSignal.timeout(8_000));
-      if (response.ok) return (await response.json()) as { heading: string; content: string; sourceUrl: string };
-    } catch {
-      // Try the next origin.
-    }
+  try {
+    return await getLegal(page);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    const detail = error instanceof Error ? error.message : "Unbekannter Fehler";
+    throw new CatalogUnavailableError(`Rechtstext konnte nicht geladen werden (${detail}).`);
   }
-  const legal = await readJson<Record<string, { heading: string; content: string; sourceUrl: string }>>("legal-information.json");
-  const entry = legal[page];
-  return { ...entry, content: cleanLegal(entry.heading, entry.content) };
 }

@@ -419,3 +419,10 @@ model ContactMessage {
   createdAt DateTime @default(now())
   read      Boolean  @default(false)
 }
+
+/// Shared rate-limit counters for serverless (Vercel) instances. Additive; no existing data impacted.
+model RateLimitBucket {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+}

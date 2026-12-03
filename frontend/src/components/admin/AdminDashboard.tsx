@@ -1,8 +1,7 @@
 "use client";
 
 import { api, warmApi } from "@/lib/api";
-import { openSocket, rememberEvent, type LiveSocket } from "@/lib/realtime";
-import { createLiveFallback } from "@pizzablitz/shared";
+import { startPolling } from "@/lib/order-sync-client";
 import { LogOut, Menu, PanelLeft, Store, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -60,8 +59,9 @@ export function AdminDashboard() {
   const [sound, setSound] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [freshIds, setFreshIds] = useState<string[]>([]);
-  const seenEvents = useRef(new Set<string>());
-  const socketGeneration = useRef(0);
+  const syncCursor = useRef<{ since: string | null; sinceId: string | null }>({ since: null, sinceId: null });
+  const knownIds = useRef(new Set<string>());
+  const reconcileAt = useRef(0);
 
   const activeItem = useMemo(() => findAdminNavItem(section), [section]);
 
@@ -111,75 +111,41 @@ export function AdminDashboard() {
 
   useEffect(() => {
     if (!user) return;
-    const generation = socketGeneration.current + 1;
-    socketGeneration.current = generation;
-    // Poll while offline so kitchen boards stay usable if Socket.IO drops in production.
-    const fallback = createLiveFallback(8000, () => setRefreshKey((value) => value + 1));
+    setLive(true);
+    const stop = startPolling({
+      intervalMs: 2500,
+      hiddenIntervalMs: 20000,
+      onTick: async (signal) => {
+        const params = new URLSearchParams();
+        if (syncCursor.current.since) params.set("since", syncCursor.current.since);
+        if (syncCursor.current.sinceId) params.set("sinceId", syncCursor.current.sinceId);
+        const data = await api<{
+          items: Array<{ id: string; status: string; createdAt: string }>;
+          nextSince: string | null;
+          nextSinceId: string | null;
+        }>(`/api/admin/orders/sync?${params}`, { signal });
 
-    function bump() {
-      setRefreshKey((value) => value + 1);
-    }
-
-    const socket: LiveSocket = openSocket({
-      getAuth: async () => {
-        const ticket = await api<{ token: string }>("/api/realtime/ticket", { method: "POST", body: "{}" });
-        return { ticket: ticket.token };
+        let bumped = false;
+        for (const order of data.items) {
+          const isNew = !knownIds.current.has(order.id);
+          knownIds.current.add(order.id);
+          if (isNew && order.status === "PENDING") {
+            setFreshIds((current) => (current.includes(order.id) ? current : [order.id, ...current].slice(0, 30)));
+            if (window.localStorage.getItem("pb-order-sound") === "1") beep();
+          }
+          bumped = true;
+        }
+        if (data.nextSince) syncCursor.current = { since: data.nextSince, sinceId: data.nextSinceId };
+        const now = Date.now();
+        if (bumped || now - reconcileAt.current > 60_000) {
+          reconcileAt.current = now;
+          setRefreshKey((value) => value + 1);
+        }
       },
     });
-
-    socket.on("connect", () => {
-      if (generation !== socketGeneration.current) return;
-      setLive(true);
-      fallback.connected();
-      bump();
-      socket.emit("admin:join");
-    });
-    socket.on("disconnect", () => {
-      if (generation !== socketGeneration.current) return;
-      setLive(false);
-      fallback.disconnected();
-    });
-    socket.on("connect_error", () => {
-      if (generation !== socketGeneration.current) return;
-      setLive(false);
-      fallback.disconnected();
-    });
-    socket.on("order:new", (event: { eventId: string; order: { id: string } }) => {
-      if (generation !== socketGeneration.current) return;
-      if (!rememberEvent(seenEvents.current, event.eventId)) return;
-      setFreshIds((current) => (current.includes(event.order.id) ? current : [event.order.id, ...current].slice(0, 30)));
-      bump();
-      if (window.localStorage.getItem("pb-order-sound") === "1") beep();
-    });
-    socket.on("order:status", (event: { eventId: string }) => {
-      if (generation !== socketGeneration.current) return;
-      if (!rememberEvent(seenEvents.current, event.eventId)) return;
-      bump();
-    });
-    socket.on("order:payment", (event: { eventId: string }) => {
-      if (generation !== socketGeneration.current) return;
-      if (!rememberEvent(seenEvents.current, event.eventId)) return;
-      bump();
-    });
-
-    function onVisibility() {
-      if (document.visibilityState !== "visible") return;
-      bump();
-      if (!socket.connected) socket.connect();
-    }
-    function onOnline() {
-      bump();
-      if (!socket.connected) socket.connect();
-    }
-
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("online", onOnline);
-
     return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("online", onOnline);
-      fallback.stop();
-      socket.disconnect();
+      setLive(false);
+      stop();
     };
   }, [user]);
 

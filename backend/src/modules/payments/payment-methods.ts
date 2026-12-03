@@ -29,20 +29,18 @@ export function describePaymentMethods(flags: {
   card: boolean;
   sofort: boolean;
 }): PaymentMethodDescriptor[] {
-  const receiver = flags.paypalReceiverEmail.trim();
-  const paypalManual = Boolean(receiver);
+  // Cash-only storefront policy: PayPal/Card/Sofort stay listed but unavailable.
+  void flags.paypalReceiverEmail;
   return [
     { method: "CASH", label: "Barzahlung bei Übergabe", available: true, reason: null },
     {
       method: "PAYPAL",
       label: "PayPal",
-      available: paypalManual,
-      reason: paypalManual
-        ? null
-        : "PayPal-Empfängeradresse fehlt. Manuelle PayPal-Zahlung ist nicht konfiguriert.",
-      mode: paypalManual ? "manual" : null,
-      receiverEmail: paypalManual ? receiver : null,
-      currency: paypalManual ? "EUR" : null,
+      available: false,
+      reason: "PayPal ist derzeit nicht verfügbar. Bitte wählen Sie Barzahlung.",
+      mode: null,
+      receiverEmail: null,
+      currency: null,
     },
     onlineApiMethod("CARD", "Kreditkarte", flags.card, "Kartenzahlung ist nicht konfiguriert. Eine Zahlung wird nicht simuliert."),
     onlineApiMethod("SOFORT", "Sofortüberweisung", flags.sofort, "Sofortüberweisung ist nicht konfiguriert. Eine Zahlung wird nicht simuliert."),

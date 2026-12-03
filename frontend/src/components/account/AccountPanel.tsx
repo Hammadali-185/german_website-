@@ -1,11 +1,11 @@
 "use client";
 
 import { api } from "@/lib/api";
-import { openSocket, rememberEvent, type LiveSocket } from "@/lib/realtime";
+import { startPolling } from "@/lib/order-sync-client";
 import { formatEuro } from "@/lib/format";
 import { statusLabel } from "@pizzablitz/shared";
 import Link from "next/link";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 
 type User = { id: string; email: string; firstName: string; lastName: string; phone: string; role: string };
 type Address = { id: string; label: string; street: string; postalCode: string; city: string };
@@ -16,7 +16,6 @@ export function AccountPanel() {
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState("");
-  const seenEvents = useRef(new Set<string>());
 
   async function load(current: User) {
     const [nextAddresses, nextOrders] = await Promise.all([
@@ -30,27 +29,15 @@ export function AccountPanel() {
 
   useEffect(() => {
     if (!user?.id) return;
-    let stopped = false;
-    let socket: LiveSocket | null = null;
-    const current = user;
-    socket = openSocket({
-      getAuth: async () => {
-        const ticket = await api<{ token: string }>("/api/realtime/ticket", { method: "POST", body: "{}" });
-        return { ticket: ticket.token };
+    const stop = startPolling({
+      intervalMs: 5000,
+      hiddenIntervalMs: 20000,
+      onTick: async (signal) => {
+        const nextOrders = await api<Order[]>("/api/orders/my-orders", { signal });
+        setOrders(nextOrders);
       },
     });
-    socket.on("connect", () => {
-      if (!stopped) void load(current);
-    });
-    socket.on("order:status", (event: { eventId: string; orderId: string; status: string }) => {
-      if (stopped) return;
-      if (!rememberEvent(seenEvents.current, event.eventId)) return;
-      setOrders((orders) => orders.map((order) => (order.id === event.orderId ? { ...order, status: event.status } : order)));
-    });
-    return () => {
-      stopped = true;
-      socket?.disconnect();
-    };
+    return stop;
   }, [user?.id]);
 
   useEffect(() => {
