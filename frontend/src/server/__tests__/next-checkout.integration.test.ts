@@ -10,8 +10,13 @@ const { orderSchema, quoteSchema } = await import("@/server/services/orders/orde
 const { syncAdminOrders, syncTrackedOrder } = await import("@/server/services/orders/order-sync");
 const { collectCashPayment, updateOrderStatus } = await import("@/server/services/orders/orders.service");
 const { handleAdminRequest } = await import("@/server/services/admin/admin-http");
-const healthRoute = await import("@/app/api/health/route");
-const healthGet = healthRoute.GET;
+const api = await import("@/app/api/[...path]/route");
+const { NextRequest } = await import("next/server");
+async function healthGet() {
+  return api.GET(new NextRequest("http://localhost/api/health"), {
+    params: Promise.resolve({ path: ["health"] }),
+  });
+}
 
 const keys: string[] = [];
 function key(name: string) {

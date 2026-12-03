@@ -3,6 +3,8 @@
 Use this checklist after deploying Next with **independent** API routing (no Express rewrite).  
 Do **not** treat this as cutover approval by itself.
 
+**Hobby plan note:** All `/api/*` handlers are served by a **single** catch-all Route Handler (`frontend/src/app/api/[...path]/route.ts`) so the deployment stays within Vercel’s 12 serverless-function limit. Public URL paths are unchanged.
+
 ## Required Vercel env (names only — set in dashboard, not in this repo)
 
 | Variable | Independent Next value |

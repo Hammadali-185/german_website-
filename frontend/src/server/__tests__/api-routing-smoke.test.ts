@@ -17,9 +17,11 @@ vi.mock("next/headers", () => ({
 const { resetEnvCache } = await import("@/server/config/env");
 const { prisma } = await import("@/server/db/prisma");
 const { CSRF_COOKIE } = await import("@/server/auth/cookies");
-const healthRoute = await import("@/app/api/health/route");
-const csrfRoute = await import("@/app/api/auth/csrf/route");
-const productsRoute = await import("@/app/api/products/route");
+const api = await import("@/app/api/[...path]/route");
+
+function params(path: string[]) {
+  return { params: Promise.resolve({ path }) };
+}
 
 describe("API routing smoke — health, csrf, products", () => {
   afterEach(() => {
@@ -29,7 +31,6 @@ describe("API routing smoke — health, csrf, products", () => {
   });
 
   beforeAll(() => {
-    // Independent Next: no Express rewrite destination.
     process.env.EXPRESS_API_FALLBACK = "false";
     process.env.BACKEND_URL = "";
   });
@@ -39,7 +40,7 @@ describe("API routing smoke — health, csrf, products", () => {
   });
 
   it("GET /api/health returns JSON liveness without DB", async () => {
-    const res = await healthRoute.GET();
+    const res = await api.GET(new NextRequest("http://localhost/api/health"), params(["health"]));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok?: boolean; runtime?: string };
     expect(body.ok).toBe(true);
@@ -50,7 +51,7 @@ describe("API routing smoke — health, csrf, products", () => {
     process.env.SECURE_COOKIES = "true";
     resetEnvCache();
 
-    const res = await csrfRoute.GET();
+    const res = await api.GET(new NextRequest("http://localhost/api/auth/csrf"), params(["auth", "csrf"]));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { csrfToken?: string };
     expect(body.csrfToken).toBeTruthy();
@@ -67,7 +68,7 @@ describe("API routing smoke — health, csrf, products", () => {
 
   it("GET /api/products?full=true returns Neon catalog array", async () => {
     const req = new NextRequest("http://localhost/api/products?full=true");
-    const res = await productsRoute.GET(req, { params: Promise.resolve({}) });
+    const res = await api.GET(req, params(["products"]));
     expect(res.status).toBe(200);
     const body = (await res.json()) as unknown;
     expect(Array.isArray(body)).toBe(true);

@@ -25,14 +25,7 @@ const { hashToken } = await import("@/server/utils/password");
 const { CSRF_COOKIE, SESSION_COOKIE } = await import("@/server/auth/cookies");
 const { orderSchema } = await import("@/server/services/orders/orders.schema");
 
-const csrfRoute = await import("@/app/api/auth/csrf/route");
-const loginRoute = await import("@/app/api/auth/login/route");
-const logoutRoute = await import("@/app/api/auth/logout/route");
-const registerRoute = await import("@/app/api/auth/register/route");
-const meRoute = await import("@/app/api/auth/me/route");
-const ordersRoute = await import("@/app/api/orders/route");
-const adminSyncRoute = await import("@/app/api/admin/orders/sync/route");
-const adminPathRoute = await import("@/app/api/admin/[...path]/route");
+const api = await import("@/app/api/[...path]/route");
 
 const stamp = Date.now();
 const customerEmail = `http-cust-${stamp}@example.com`;
@@ -42,8 +35,8 @@ const sessionTokens: string[] = [];
 const orderKeys: string[] = [];
 const timings: Record<string, number> = {};
 
-function emptyParams() {
-  return { params: Promise.resolve({}) };
+function pathParams(...path: string[]) {
+  return { params: Promise.resolve({ path }) };
 }
 
 describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
@@ -117,7 +110,7 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
 
   async function issueCsrfToken() {
     const started = performance.now();
-    const res = await csrfRoute.GET();
+    const res = await api.GET(makeRequest("GET", "http://localhost/api/auth/csrf"), pathParams("auth", "csrf"));
     timings.csrfMs = Math.round(performance.now() - started);
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -130,31 +123,31 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
   it("generates CSRF token via GET /api/auth/csrf and validates it on mutations", async () => {
     const csrf = await issueCsrfToken();
 
-    const bad = await loginRoute.POST(
+    const bad = await api.POST(
       makeRequest("POST", "http://localhost/api/auth/login", {
         body: { email: adminEmail, password: adminPassword },
       }),
-      emptyParams(),
+      pathParams("auth", "login"),
     );
     expect(bad.status).toBe(403);
     const badBody = await bad.json();
     expect(badBody.code).toBe("CSRF");
 
-    const mismatched = await loginRoute.POST(
+    const mismatched = await api.POST(
       makeRequest("POST", "http://localhost/api/auth/login", {
         body: { email: adminEmail, password: adminPassword },
         csrf: "wrong-token",
       }),
-      emptyParams(),
+      pathParams("auth", "login"),
     );
     expect(mismatched.status).toBe(403);
 
-    const ok = await loginRoute.POST(
+    const ok = await api.POST(
       makeRequest("POST", "http://localhost/api/auth/login", {
         body: { email: adminEmail, password: adminPassword },
         csrf,
       }),
-      emptyParams(),
+      pathParams("auth", "login"),
     );
     expect(ok.status).toBe(200);
   });
@@ -162,12 +155,12 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
   it("login sets pb_session and logout clears it", async () => {
     const csrf = await issueCsrfToken();
     const started = performance.now();
-    const loginRes = await loginRoute.POST(
+    const loginRes = await api.POST(
       makeRequest("POST", "http://localhost/api/auth/login", {
         body: { email: adminEmail, password: adminPassword },
         csrf,
       }),
-      emptyParams(),
+      pathParams("auth", "login"),
     );
     timings.loginMs = Math.round(performance.now() - started);
     expect(loginRes.status).toBe(200);
@@ -178,16 +171,16 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
     const setCookies = setCookieHeaderLines(loginRes);
     expect(setCookies.some((line) => line.startsWith(`${SESSION_COOKIE}=`))).toBe(true);
 
-    const me = await meRoute.GET(makeRequest("GET", "http://localhost/api/auth/me"), emptyParams());
+    const me = await api.GET(makeRequest("GET", "http://localhost/api/auth/me"), pathParams("auth", "me"));
     expect(me.status).toBe(200);
     const meBody = await me.json();
     expect(meBody.user?.email).toBe(adminEmail.toLowerCase());
     expect(meBody.user?.role).toBe("ADMIN");
 
     const logoutCsrf = requestCookies.get(CSRF_COOKIE) ?? (await issueCsrfToken());
-    const logoutRes = await logoutRoute.POST(
+    const logoutRes = await api.POST(
       makeRequest("POST", "http://localhost/api/auth/logout", { body: {}, csrf: logoutCsrf }),
-      emptyParams(),
+      pathParams("auth", "logout"),
     );
     expect(logoutRes.status).toBe(200);
     applySetCookies(logoutRes);
@@ -197,7 +190,7 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
   it("registers a customer and authenticates via session cookie", async () => {
     const csrf = await issueCsrfToken();
     const started = performance.now();
-    const res = await registerRoute.POST(
+    const res = await api.POST(
       makeRequest("POST", "http://localhost/api/auth/register", {
         csrf,
         body: {
@@ -208,7 +201,7 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
           phone: "07253123456",
         },
       }),
-      emptyParams(),
+      pathParams("auth", "register"),
     );
     timings.registerMs = Math.round(performance.now() - started);
     expect(res.status).toBe(201);
@@ -219,7 +212,7 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
     expect(session).toBeTruthy();
     sessionTokens.push(session!);
 
-    const me = await meRoute.GET(makeRequest("GET", "http://localhost/api/auth/me"), emptyParams());
+    const me = await api.GET(makeRequest("GET", "http://localhost/api/auth/me"), pathParams("auth", "me"));
     const meBody = await me.json();
     expect(meBody.user?.email).toBe(customerEmail);
     expect(meBody.user?.role).toBe("CUSTOMER");
@@ -227,20 +220,20 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
 
   it("rejects customer session on admin sync (authorization)", async () => {
     const csrf = await issueCsrfToken();
-    const loginRes = await loginRoute.POST(
+    const loginRes = await api.POST(
       makeRequest("POST", "http://localhost/api/auth/login", {
         csrf,
         body: { email: customerEmail, password: customerPassword },
       }),
-      emptyParams(),
+      pathParams("auth", "login"),
     );
     expect(loginRes.status).toBe(200);
     applySetCookies(loginRes);
     sessionTokens.push(requestCookies.get(SESSION_COOKIE)!);
 
-    const sync = await adminSyncRoute.GET(
+    const sync = await api.GET(
       makeRequest("GET", "http://localhost/api/admin/orders/sync"),
-      emptyParams(),
+      pathParams("admin", "orders", "sync"),
     );
     expect(sync.status).toBe(403);
     const body = await sync.json();
@@ -270,9 +263,9 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
     });
 
     const started = performance.now();
-    const res = await ordersRoute.POST(
+    const res = await api.POST(
       makeRequest("POST", "http://localhost/api/orders", { csrf, body: payload }),
-      emptyParams(),
+      pathParams("orders"),
     );
     timings.httpCreateOrderMs = Math.round(performance.now() - started);
     expect(res.status).toBe(201);
@@ -285,21 +278,21 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
 
   it("admin login, order sync, and cash collection over HTTP", async () => {
     const csrf = await issueCsrfToken();
-    const loginRes = await loginRoute.POST(
+    const loginRes = await api.POST(
       makeRequest("POST", "http://localhost/api/auth/login", {
         csrf,
         body: { email: adminEmail, password: adminPassword },
       }),
-      emptyParams(),
+      pathParams("auth", "login"),
     );
     expect(loginRes.status).toBe(200);
     applySetCookies(loginRes);
     sessionTokens.push(requestCookies.get(SESSION_COOKIE)!);
 
     const syncStarted = performance.now();
-    const syncRes = await adminSyncRoute.GET(
+    const syncRes = await api.GET(
       makeRequest("GET", "http://localhost/api/admin/orders/sync?limit=20"),
-      emptyParams(),
+      pathParams("admin", "orders", "sync"),
     );
     timings.httpAdminSyncMs = Math.round(performance.now() - syncStarted);
     expect(syncRes.status).toBe(200);
@@ -316,12 +309,12 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
 
     const payCsrf = requestCookies.get(CSRF_COOKIE)!;
     const payStarted = performance.now();
-    const payRes = await adminPathRoute.POST(
+    const payRes = await api.POST(
       makeRequest("POST", `http://localhost/api/admin/orders/${unpaid!.id}/payment`, {
         csrf: payCsrf,
         body: { collected: true },
       }),
-      { params: Promise.resolve({ path: ["orders", unpaid!.id, "payment"] }) },
+      pathParams("admin", "orders", unpaid!.id, "payment"),
     );
     timings.httpCashCollectMs = Math.round(performance.now() - payStarted);
     expect(payRes.status).toBe(200);
