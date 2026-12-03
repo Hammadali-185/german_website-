@@ -7,6 +7,9 @@ vi.mock("@/server/services/products/products.service", () => ({
 
 vi.mock("@/server/services/restaurant/restaurant.service", () => ({
   getRestaurant: vi.fn(),
+}));
+
+vi.mock("@/server/services/restaurant/legal.service", () => ({
   getLegal: vi.fn(),
 }));
 
@@ -15,7 +18,8 @@ vi.mock("@/server/services/delivery/delivery.service", () => ({
 }));
 
 import { listCategories, listProducts } from "@/server/services/products/products.service";
-import { getLegal, getRestaurant } from "@/server/services/restaurant/restaurant.service";
+import { getRestaurant } from "@/server/services/restaurant/restaurant.service";
+import { getLegal } from "@/server/services/restaurant/legal.service";
 import { listDeliveryAreas } from "@/server/services/delivery/delivery.service";
 import { CatalogUnavailableError, loadAreas, loadLegal, loadSite } from "../catalog";
 

@@ -1,22 +1,17 @@
 import { unstable_cache } from "next/cache";
 import { isRestaurantOpen, type OpeningHour } from "@pizzablitz/shared";
 import type { Category, Product, Restaurant, SiteContent } from "@/types/catalog";
+import { CatalogUnavailableError } from "@/lib/catalog-errors";
 import { listDeliveryAreas } from "@/server/services/delivery/delivery.service";
 import { listCategories, listProducts } from "@/server/services/products/products.service";
-import { getLegal, getRestaurant } from "@/server/services/restaurant/restaurant.service";
+import { getRestaurant } from "@/server/services/restaurant/restaurant.service";
 import { HttpError } from "@/server/utils/http";
+
+export { CatalogUnavailableError } from "@/lib/catalog-errors";
+export { loadLegal } from "@/lib/legal-content";
 
 /** Shared ISR window for storefront SSR — keeps pages out of per-route serverless functions. */
 const CATALOG_REVALIDATE_SECONDS = 60;
-
-export class CatalogUnavailableError extends Error {
-  readonly code = "CATALOG_UNAVAILABLE";
-
-  constructor(message = "Speisekarte und Restaurantdaten sind derzeit nicht verfügbar.") {
-    super(message);
-    this.name = "CatalogUnavailableError";
-  }
-}
 
 function withOpen(restaurant: Omit<Restaurant, "open">): Restaurant {
   return {
@@ -155,12 +150,6 @@ const getCachedAreas = unstable_cache(
   { revalidate: CATALOG_REVALIDATE_SECONDS, tags: ["catalog"] },
 );
 
-const getCachedLegal = unstable_cache(
-  async (page: "impressum" | "agb" | "datenschutz" | "allergene") => getLegal(page),
-  ["pb-legal-page"],
-  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: ["catalog"] },
-);
-
 function isMissingNextCache(error: unknown) {
   return error instanceof Error && error.message.includes("incrementalCache missing");
 }
@@ -209,17 +198,3 @@ export async function loadAreas() {
   }
 }
 
-export async function loadLegal(page: "impressum" | "agb" | "datenschutz" | "allergene") {
-  try {
-    try {
-      return await getCachedLegal(page);
-    } catch (error) {
-      if (isMissingNextCache(error)) return await getLegal(page);
-      throw error;
-    }
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    const detail = error instanceof Error ? error.message : "Unbekannter Fehler";
-    throw new CatalogUnavailableError(`Rechtstext konnte nicht geladen werden (${detail}).`);
-  }
-}

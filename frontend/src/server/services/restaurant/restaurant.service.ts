@@ -1,13 +1,7 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { env } from "@/server/config/env";
 import { prisma } from "@/server/db/prisma";
 import { HttpError } from "@/server/utils/http";
 
-async function readJson<T>(name: string): Promise<T> {
-  const file = path.resolve(process.cwd(), env.DATA_DIR, name);
-  return JSON.parse(await readFile(file, "utf8")) as T;
-}
+export { cleanLegalContent, getLegal } from "@/server/services/restaurant/legal.service";
 
 export async function getRestaurant() {
   const restaurant = await prisma.restaurant.findFirst({ include: { hours: true } });
@@ -18,19 +12,4 @@ export async function getRestaurant() {
     hours: restaurant.hours,
     announcement: promotion,
   };
-}
-
-export function cleanLegalContent(heading: string, content: string) {
-  const withoutFooter = content.split(/Mein Konto/i)[0] ?? content;
-  const first = withoutFooter.indexOf(heading);
-  const second = first >= 0 ? withoutFooter.indexOf(heading, first + heading.length) : -1;
-  const sliced = (second >= 0 ? withoutFooter.slice(second) : first >= 0 ? withoutFooter.slice(first) : withoutFooter).trim();
-  return sliced.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
-}
-
-export async function getLegal(page: "impressum" | "agb" | "datenschutz" | "allergene") {
-  const legal = await readJson<Record<string, { heading: string; content: string; sourceUrl: string }>>("legal-information.json");
-  const entry = legal[page];
-  if (!entry) throw new HttpError(404, "Seite nicht gefunden.", "NOT_FOUND");
-  return { ...entry, content: cleanLegalContent(entry.heading, entry.content) };
 }

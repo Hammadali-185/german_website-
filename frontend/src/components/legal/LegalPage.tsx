@@ -1,4 +1,4 @@
-import { loadLegal } from "@/lib/catalog";
+import { loadLegal } from "@/lib/legal-content";
 
 export async function LegalPage({ page, title }: { page: "impressum" | "agb" | "datenschutz" | "allergene"; title: string }) {
   const legal = await loadLegal(page);

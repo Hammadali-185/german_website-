@@ -1,11 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { Providers } from "@/components/layout/Providers";
-import { SiteFooter } from "@/components/layout/SiteFooter";
-import { SiteHeader } from "@/components/layout/SiteHeader";
 import { OpeningSequence } from "@/components/motion/OpeningSequence";
-import { RouteFade } from "@/components/motion/RouteFade";
-import { loadSite } from "@/lib/catalog";
 import "./globals.css";
 
 const outfit = localFont({
@@ -29,7 +25,8 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: { default: "Pizza Blitz Östringen", template: "%s · Pizza Blitz" },
-  description: "Pizza, Burger und italienische Spezialitäten von Toni's Pizzablitz in Östringen. Frisch zubereitet, zum Abholen oder Liefern.",
+  description:
+    "Pizza, Burger und italienische Spezialitäten von Toni's Pizzablitz in Östringen. Frisch zubereitet, zum Abholen oder Liefern.",
   icons: {
     icon: [{ url: "/images/original/logo.png", type: "image/png" }],
     shortcut: "/images/original/logo.png",
@@ -43,28 +40,11 @@ export const metadata: Metadata = {
   },
 };
 
-/** ISR — avoid force-dynamic on the root layout (Hobby plan ≤12 serverless functions). */
-export const revalidate = 60;
-
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const site = await loadSite();
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Restaurant",
-    name: site.restaurant.tradeName,
-    telephone: site.restaurant.phoneInternational,
-    address: {
-      "@type": "PostalAddress",
-      streetAddress: site.restaurant.street,
-      postalCode: site.restaurant.postalCode,
-      addressLocality: site.restaurant.city,
-      addressCountry: "DE",
-    },
-    geo: { "@type": "GeoCoordinates", latitude: site.restaurant.latitude, longitude: site.restaurant.longitude },
-    servesCuisine: ["Pizza", "Italienisch", "Burger"],
-    url: site.restaurant.website,
-  };
-
+/**
+ * Root shell only — no Prisma. Storefront chrome (DB) and legal chrome (files)
+ * live in route-group layouts so /agb etc. can prerender without DATABASE_URL.
+ */
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="de" className="pb-intro">
       <body className={`${outfit.variable} ${inter.variable} font-sans antialiased`}>
@@ -89,19 +69,40 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           }}
         >
           <div>
-            <img src="/images/original/logo.png" alt="" width={96} height={96} style={{ width: 96, height: 96, margin: "0 auto", display: "block" }} />
-            <p style={{ margin: "1.25rem 0 0", fontFamily: "var(--font-outfit), sans-serif", fontSize: "3rem", lineHeight: 1, fontWeight: 600 }}>Pizza Blitz</p>
-            <p style={{ margin: "1rem 0 0", letterSpacing: "0.28em", textTransform: "uppercase", fontSize: 12, color: "#E4B15A" }}>Frisch aus dem Ofen</p>
+            <img
+              src="/images/original/logo.png"
+              alt=""
+              width={96}
+              height={96}
+              style={{ width: 96, height: 96, margin: "0 auto", display: "block" }}
+            />
+            <p
+              style={{
+                margin: "1.25rem 0 0",
+                fontFamily: "var(--font-outfit), sans-serif",
+                fontSize: "3rem",
+                lineHeight: 1,
+                fontWeight: 600,
+              }}
+            >
+              Pizza Blitz
+            </p>
+            <p
+              style={{
+                margin: "1rem 0 0",
+                letterSpacing: "0.28em",
+                textTransform: "uppercase",
+                fontSize: 12,
+                color: "#E4B15A",
+              }}
+            >
+              Frisch aus dem Ofen
+            </p>
           </div>
         </div>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
         <Providers>
           <OpeningSequence />
-          <SiteHeader restaurant={site.restaurant} />
-          <main>
-            <RouteFade>{children}</RouteFade>
-          </main>
-          <SiteFooter restaurant={site.restaurant} />
+          {children}
         </Providers>
       </body>
     </html>

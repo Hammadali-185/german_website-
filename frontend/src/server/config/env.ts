@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  describeDatabaseUrlIssue,
+  normalizeDatabaseUrl,
+} from "@/server/db/normalize-database-url";
 
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
@@ -21,10 +25,19 @@ let cached: ServerEnv | null = null;
 
 export function getEnv(): ServerEnv {
   if (!cached) {
-    const databaseUrl = process.env.DATABASE_URL;
+    const databaseUrl = normalizeDatabaseUrl(process.env.DATABASE_URL);
+    if (databaseUrl) {
+      process.env.DATABASE_URL = databaseUrl;
+    }
+    const issue = describeDatabaseUrlIssue(databaseUrl);
+    if (issue) {
+      throw new Error(issue);
+    }
+    const directUrl =
+      normalizeDatabaseUrl(process.env.DIRECT_URL) || databaseUrl;
     cached = schema.parse({
       DATABASE_URL: databaseUrl,
-      DIRECT_URL: process.env.DIRECT_URL || databaseUrl,
+      DIRECT_URL: directUrl,
       DATA_DIR: process.env.DATA_DIR,
       ADMIN_EMAIL: process.env.ADMIN_EMAIL,
       ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
