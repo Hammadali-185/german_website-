@@ -88,10 +88,10 @@ export function MenuExperience({
                   <img
                     src={product.image}
                     alt=""
-                    className="h-[4.75rem] w-[5.25rem] shrink-0 object-cover transition duration-500 group-hover:scale-105 sm:h-28 sm:w-full lg:h-44 xl:h-48"
+                    className="h-[4.75rem] w-[5.25rem] shrink-0 object-cover object-center transition duration-500 group-hover:scale-105 sm:aspect-[4/3] sm:h-auto sm:w-full"
                   />
                 ) : (
-                  <div className="h-[4.75rem] w-[5.25rem] shrink-0 bg-forest/5 sm:h-28 sm:w-full lg:h-44 xl:h-48" />
+                  <div className="h-[4.75rem] w-[5.25rem] shrink-0 bg-forest/5 sm:aspect-[4/3] sm:h-auto sm:w-full" />
                 )}
                 <div className="min-w-0 flex-1 p-2.5 sm:p-3 lg:p-4">
                   <p className="text-[11px] text-mute">Nr. {product.sku}</p>
