@@ -11,19 +11,12 @@ const globalForPrisma = globalThis as unknown as {
 
 function resolveDatabaseUrl(): string {
   const raw = process.env.DATABASE_URL;
+  const before = inspectDatabaseUrl(raw);
   const normalized = normalizeDatabaseUrl(raw);
-  if (!normalized) {
-    throw new Error("DATABASE_URL is missing or empty.");
-  }
-
-  // Always publish the normalized value for any reader of process.env.
-  process.env.DATABASE_URL = normalized;
+  const after = inspectDatabaseUrl(normalized);
 
   if (!globalForPrisma.__pbDbUrlDiagLogged) {
     globalForPrisma.__pbDbUrlDiagLogged = true;
-    const before = inspectDatabaseUrl(raw);
-    const after = inspectDatabaseUrl(normalized);
-    // Non-sensitive only — never log userinfo or the full URL.
     console.info("[db] DATABASE_URL structure", {
       before: {
         length: before.length,
@@ -33,6 +26,8 @@ function resolveDatabaseUrl(): string {
         hasChannelBinding: before.hasChannelBinding,
         hasPoolerHost: before.hasPoolerHost,
         hasNeonHost: before.hasNeonHost,
+        hasLocalhostHost: before.hasLocalhostHost,
+        hasUserInfo: before.hasUserInfo,
         hasExplicitPort: before.hasExplicitPort,
         parseIssue: before.parseIssue,
       },
@@ -41,17 +36,28 @@ function resolveDatabaseUrl(): string {
         queryKeys: after.queryKeys,
         hasChannelBinding: after.hasChannelBinding,
         hasPoolerHost: after.hasPoolerHost,
+        hasNeonHost: after.hasNeonHost,
+        hasLocalhostHost: after.hasLocalhostHost,
+        hasUserInfo: after.hasUserInfo,
         parseIssue: after.parseIssue,
       },
+      vercel: process.env.VERCEL === "1",
     });
   }
 
+  if (!normalized) {
+    throw new Error("DATABASE_URL is missing or empty.");
+  }
+  if (after.parseIssue) {
+    throw new Error(after.parseIssue);
+  }
+
+  process.env.DATABASE_URL = normalized;
   return normalized;
 }
 
 function createPrismaClient() {
   const url = resolveDatabaseUrl();
-  // Pass url explicitly so Prisma never binds a stale/raw env snapshot.
   return new PrismaClient({
     datasources: { db: { url } },
     log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],

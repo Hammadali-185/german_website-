@@ -4,6 +4,20 @@ import {
   normalizeDatabaseUrl,
 } from "@/server/db/normalize-database-url";
 
+function scrubDbError(error: unknown): string {
+  const name = error instanceof Error ? error.name : "Error";
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "unknown";
+  const line = `${name}: ${message}`.split("\n")[0]!.slice(0, 220);
+  return line
+    .replace(/postgresql:\/\/[^\s"'`]+/gi, "postgresql://***")
+    .replace(/postgres:\/\/[^\s"'`]+/gi, "postgres://***");
+}
+
 /** Liveness + optional DB probe. Never includes credentials. */
 export async function healthResponse(req: NextRequest) {
   const raw = process.env.DATABASE_URL;
@@ -13,22 +27,36 @@ export async function healthResponse(req: NextRequest) {
   let db: "up" | "down" | "skipped" = "skipped";
   let dbError: string | null = null;
 
-  if (req.nextUrl.searchParams.get("db") === "1" && normalized) {
-    try {
-      const { prisma } = await import("@/server/db/prisma");
-      await prisma.$queryRaw`SELECT 1`;
-      db = "up";
-    } catch (error) {
+  const wantDb = req.nextUrl.searchParams.get("db") === "1";
+  if (wantDb) {
+    if (!normalized || after.parseIssue) {
       db = "down";
-      dbError =
-        error instanceof Error ? error.message.split("\n")[0]!.slice(0, 180) : "unknown";
-      dbError = dbError.replace(/postgresql:\/\/[^\s]+/gi, "postgresql://***");
+      dbError = after.parseIssue ?? before.parseIssue ?? "DATABASE_URL is not usable.";
+    } else {
+      try {
+        const { prisma } = await import("@/server/db/prisma");
+        await prisma.$queryRaw`SELECT 1`;
+        db = "up";
+      } catch (error) {
+        db = "down";
+        dbError = scrubDbError(error);
+        console.error("[health] database probe failed", {
+          name: error instanceof Error ? error.name : "unknown",
+          code:
+            error && typeof error === "object" && "code" in error
+              ? String((error as { code?: unknown }).code ?? "")
+              : undefined,
+          message: dbError,
+        });
+      }
     }
   }
 
   return NextResponse.json({
+    // Process liveness only — does NOT mean the database is reachable.
     ok: true,
     runtime: "next",
+    databaseReady: wantDb ? db === "up" : null,
     databaseUrl: {
       before: {
         present: before.present,
@@ -39,6 +67,8 @@ export async function healthResponse(req: NextRequest) {
         hasChannelBinding: before.hasChannelBinding,
         hasPoolerHost: before.hasPoolerHost,
         hasNeonHost: before.hasNeonHost,
+        hasLocalhostHost: before.hasLocalhostHost,
+        hasUserInfo: before.hasUserInfo,
         hasExplicitPort: before.hasExplicitPort,
         parseIssue: before.parseIssue,
       },
@@ -48,6 +78,8 @@ export async function healthResponse(req: NextRequest) {
         hasChannelBinding: after.hasChannelBinding,
         hasPoolerHost: after.hasPoolerHost,
         hasNeonHost: after.hasNeonHost,
+        hasLocalhostHost: after.hasLocalhostHost,
+        hasUserInfo: after.hasUserInfo,
         parseIssue: after.parseIssue,
       },
     },

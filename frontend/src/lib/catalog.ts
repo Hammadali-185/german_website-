@@ -154,6 +154,17 @@ function isMissingNextCache(error: unknown) {
   return error instanceof Error && error.message.includes("incrementalCache missing");
 }
 
+function logCatalogFailure(operation: string, error: unknown) {
+  const message =
+    error instanceof Error
+      ? error.message.split("\n")[0]!.slice(0, 220).replace(/postgresql:\/\/\S+/gi, "postgresql://***")
+      : "unknown";
+  console.error(`[catalog] ${operation} failed`, {
+    name: error instanceof Error ? error.name : "unknown",
+    message,
+  });
+}
+
 /** SSR catalog: Prisma/Neon only — no Express HTTP and no production file-* fallback. */
 export async function loadSite(): Promise<SiteContent> {
   try {
@@ -165,6 +176,7 @@ export async function loadSite(): Promise<SiteContent> {
       throw error;
     }
   } catch (error) {
+    logCatalogFailure("loadSite", error);
     if (error instanceof CatalogUnavailableError) throw error;
     if (error instanceof HttpError) {
       throw new CatalogUnavailableError(error.message);
@@ -192,6 +204,7 @@ export async function loadAreas() {
       throw error;
     }
   } catch (error) {
+    logCatalogFailure("loadAreas", error);
     if (error instanceof CatalogUnavailableError) throw error;
     const detail = error instanceof Error ? error.message : "Unbekannter Fehler";
     throw new CatalogUnavailableError(`Liefergebiete konnten nicht geladen werden (${detail}).`);

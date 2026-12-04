@@ -19,6 +19,8 @@ export type DatabaseUrlStructure = {
   hasChannelBinding: boolean;
   hasPoolerHost: boolean;
   hasNeonHost: boolean;
+  hasLocalhostHost: boolean;
+  hasUserInfo: boolean;
   hasExplicitPort: boolean;
   port: number | null;
   queryKeys: string[];
@@ -132,6 +134,8 @@ export function inspectDatabaseUrl(raw: string | undefined | null): DatabaseUrlS
       hasChannelBinding: false,
       hasPoolerHost: false,
       hasNeonHost: false,
+      hasLocalhostHost: false,
+      hasUserInfo: false,
       hasExplicitPort: false,
       port: null,
       queryKeys: [],
@@ -147,6 +151,8 @@ export function inspectDatabaseUrl(raw: string | undefined | null): DatabaseUrlS
   const hasChannelBinding = /channel_binding=/i.test(original);
   const hasPoolerHost = /pooler\./i.test(original);
   const hasNeonHost = /neon\.tech/i.test(original);
+  const hasLocalhostHost = /@(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])[:/]/i.test(original) ||
+    /postgres(?:ql)?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])[:/]/i.test(original);
 
   let protocol: DatabaseUrlStructure["protocol"] = "other";
   if (/^[\s\uFEFF"']*postgresql:\/\//i.test(original)) protocol = "postgresql";
@@ -168,7 +174,8 @@ export function inspectDatabaseUrl(raw: string | undefined | null): DatabaseUrlS
     const withoutProtocol = normalized.replace(/^postgres(ql)?:\/\//i, "");
     const at = withoutProtocol.lastIndexOf("@");
     if (at === -1) {
-      parseIssue = "DATABASE_URL is missing host credentials (user@host).";
+      parseIssue =
+        "DATABASE_URL is missing host credentials (user:password@host). A local URL like postgresql://localhost:5432/... cannot work on Vercel — use the Neon pooled connection string.";
     } else {
       const after = withoutProtocol.slice(at + 1);
       const hostPort = after.split(/[/?#]/)[0] ?? "";
@@ -187,6 +194,11 @@ export function inspectDatabaseUrl(raw: string | undefined | null): DatabaseUrlS
     }
   }
 
+  if (!parseIssue && hasLocalhostHost && process.env.VERCEL === "1") {
+    parseIssue =
+      "DATABASE_URL points at localhost while running on Vercel; set the Neon pooled production URL.";
+  }
+
   // Detect password characters that break Prisma before encoding
   const stripped = original.replace(/^\uFEFF/, "").trim().replace(/^DATABASE_URL\s*=\s*/i, "");
   const unquoted = stripped.replace(/^[\u201C\u201D\u2018\u2019"']+|[\u201C\u201D\u2018\u2019"']+$/g, "");
@@ -202,6 +214,10 @@ export function inspectDatabaseUrl(raw: string | undefined | null): DatabaseUrlS
     }
   }
 
+  const hasUserInfo = /postgres(?:ql)?:\/\/[^/@]+@/i.test(
+    (normalized ?? original).replace(/^[\s\uFEFF"']+|["']+$/g, ""),
+  );
+
   return {
     present: true,
     length: original.length,
@@ -211,6 +227,8 @@ export function inspectDatabaseUrl(raw: string | undefined | null): DatabaseUrlS
     hasChannelBinding,
     hasPoolerHost,
     hasNeonHost,
+    hasLocalhostHost,
+    hasUserInfo,
     hasExplicitPort,
     port,
     queryKeys,

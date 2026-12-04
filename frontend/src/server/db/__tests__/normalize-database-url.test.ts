@@ -49,6 +49,15 @@ describe("normalizeDatabaseUrl", () => {
     expect(blob).not.toMatch(/neondb_owner/);
     expect(info.hasPoolerHost).toBe(true);
     expect(info.hasNeonHost).toBe(true);
+    expect(info.hasUserInfo).toBe(true);
     expect(describeDatabaseUrlIssue("not-a-url")).toBeTruthy();
+  });
+
+  it("flags localhost URLs that cannot work on Vercel", () => {
+    const info = inspectDatabaseUrl("postgresql://localhost:5432/pizzablitz");
+    expect(info.hasLocalhostHost).toBe(true);
+    expect(info.hasUserInfo).toBe(false);
+    expect(info.hasNeonHost).toBe(false);
+    expect(info.parseIssue).toMatch(/user:password@host|Neon/i);
   });
 });

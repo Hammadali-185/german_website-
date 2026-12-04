@@ -23,6 +23,35 @@ export type ServerEnv = z.infer<typeof schema>;
 
 let cached: ServerEnv | null = null;
 
+function blankToUndefined(value: string | undefined) {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/** Normalize common truthy/falsey env spellings used in dashboards. */
+export function coerceSecureCookiesFlag(raw: string | undefined): "true" | "false" {
+  if (raw == null || raw.trim() === "") {
+    // Vercel / production HTTPS should default Secure cookies on.
+    if (process.env.VERCEL === "1" || process.env.NODE_ENV === "production") return "true";
+    return "false";
+  }
+  const value = raw.trim().toLowerCase();
+  if (["true", "1", "yes", "on"].includes(value)) return "true";
+  if (["false", "0", "no", "off"].includes(value)) return "false";
+  console.warn("[env] SECURE_COOKIES has unexpected value; using false", {
+    length: raw.length,
+  });
+  return "false";
+}
+
+/**
+ * Cookie Secure flag — must NOT depend on DATABASE_URL / full getEnv() parse.
+ * CSRF issuance only needs this flag; tying it to Zod DATABASE_URL caused /api/auth/csrf 500s.
+ */
+export function secureCookies() {
+  return coerceSecureCookiesFlag(process.env.SECURE_COOKIES) === "true";
+}
+
 export function getEnv(): ServerEnv {
   if (!cached) {
     const databaseUrl = normalizeDatabaseUrl(process.env.DATABASE_URL);
@@ -35,18 +64,19 @@ export function getEnv(): ServerEnv {
       throw new Error(issue);
     }
     const directUrl = normalizeDatabaseUrl(process.env.DIRECT_URL) || databaseUrl;
+    const paypalReceiver = blankToUndefined(process.env.PAYPAL_RECEIVER_EMAIL) ?? "";
     cached = schema.parse({
       DATABASE_URL: databaseUrl,
       DIRECT_URL: directUrl,
-      DATA_DIR: process.env.DATA_DIR,
-      ADMIN_EMAIL: process.env.ADMIN_EMAIL,
-      ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
-      SECURE_COOKIES: process.env.SECURE_COOKIES,
-      PAYPAL_RECEIVER_EMAIL: process.env.PAYPAL_RECEIVER_EMAIL,
-      PAYPAL_CLIENT_ID: process.env.PAYPAL_CLIENT_ID,
-      PAYPAL_CLIENT_SECRET: process.env.PAYPAL_CLIENT_SECRET,
-      STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
-      SOFORT_API_KEY: process.env.SOFORT_API_KEY,
+      DATA_DIR: blankToUndefined(process.env.DATA_DIR),
+      ADMIN_EMAIL: blankToUndefined(process.env.ADMIN_EMAIL),
+      ADMIN_PASSWORD: blankToUndefined(process.env.ADMIN_PASSWORD),
+      SECURE_COOKIES: coerceSecureCookiesFlag(process.env.SECURE_COOKIES),
+      PAYPAL_RECEIVER_EMAIL: paypalReceiver,
+      PAYPAL_CLIENT_ID: process.env.PAYPAL_CLIENT_ID ?? "",
+      PAYPAL_CLIENT_SECRET: process.env.PAYPAL_CLIENT_SECRET ?? "",
+      STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY ?? "",
+      SOFORT_API_KEY: process.env.SOFORT_API_KEY ?? "",
     });
   }
   return cached;
@@ -63,7 +93,3 @@ export const env: ServerEnv = new Proxy({} as ServerEnv, {
     return getEnv()[prop];
   },
 });
-
-export function secureCookies() {
-  return getEnv().SECURE_COOKIES === "true";
-}
