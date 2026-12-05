@@ -1,7 +1,9 @@
 import {
+  activeDiscountPercent,
   assertChoiceSelection,
   canTransitionOrderStatus,
   customerStatusMessage,
+  discountBaseCents,
   extraCountsTowardIncluded,
   orderCode,
   orderTotalCents,
@@ -19,6 +21,8 @@ import { promisedAtFor } from "./promise.js";
 import { quoteCoupon, reserveCoupon } from "../admin/coupons.service.js";
 import { assertPaymentReady } from "../payments/payments.service.js";
 import { cartItemSchema, orderSchema, quoteSchema } from "./orders.schema.js";
+import { isQaIdempotencyKey, isQaNotes, QA_NOTES_PREFIX } from "./qa-order.js";
+import { ensureDiscountStorage } from "../discounts/discount-schema.js";
 
 type CartItem = z.infer<typeof cartItemSchema>;
 
@@ -41,6 +45,7 @@ export function presentOrder<T extends { publicNumber: number; trackingTokenHash
 }
 
 export async function priceItems(items: CartItem[]) {
+  await ensureDiscountStorage();
   const lines = [];
   for (const item of items) {
     const variant = await prisma.productVariant.findUnique({
@@ -81,8 +86,9 @@ export async function priceItems(items: CartItem[]) {
       if (!price) throw new HttpError(400, "Eine Extrazutat gehört nicht zu dieser Größe.", "EXTRA");
       return price;
     });
-    const priced = priceLine({
-      basePriceCents: variant.priceCents,
+    const percent = activeDiscountPercent(variant.product);
+    const originalBaseCents = variant.priceCents;
+    const shared = {
       choices: selectedChoices.map((choice) => ({ priceCents: choice.priceCents })),
       extras: extras.map((extra) => ({
         priceCents: extra.priceCents,
@@ -90,14 +96,26 @@ export async function priceItems(items: CartItem[]) {
       })),
       includedExtraCount: variant.includedExtraCount,
       quantity: item.quantity,
+    };
+    const original = priceLine({ ...shared, basePriceCents: originalBaseCents });
+    const priced = priceLine({ ...shared, basePriceCents: discountBaseCents(originalBaseCents, percent) });
+    lines.push({
+      variant,
+      selectedChoices,
+      extras,
+      priced,
+      original,
+      discountPercent: percent,
+      productDiscountCents: original.lineTotalCents - priced.lineTotalCents,
+      quantity: item.quantity,
     });
-    lines.push({ variant, selectedChoices, extras, priced, quantity: item.quantity });
   }
   const subtotalCents = orderTotalCents(
     lines.map((line) => line.priced.lineTotalCents),
     0,
   );
-  return { lines, subtotalCents };
+  const productDiscountCents = lines.reduce((sum, line) => sum + line.productDiscountCents, 0);
+  return { lines, subtotalCents, productDiscountCents, originalSubtotalCents: subtotalCents + productDiscountCents };
 }
 
 export async function quoteOrder(input: z.infer<typeof quoteSchema>) {
@@ -115,6 +133,8 @@ export async function quoteOrder(input: z.infer<typeof quoteSchema>) {
   const totalCents = priced.subtotalCents - coupon.discountCents + deliveryFeeCents;
   return {
     subtotalCents: priced.subtotalCents,
+    originalSubtotalCents: priced.originalSubtotalCents,
+    productDiscountCents: priced.productDiscountCents,
     discountCents: coupon.discountCents,
     couponCode: coupon.couponCode,
     couponSummary: coupon.couponSummary,
@@ -127,6 +147,9 @@ export async function quoteOrder(input: z.infer<typeof quoteSchema>) {
       variantLabel: line.variant.label,
       quantity: line.quantity,
       unitPriceCents: line.priced.unitPriceCents,
+      originalUnitPriceCents: line.original.unitPriceCents,
+      discountPercent: line.discountPercent,
+      productDiscountCents: line.productDiscountCents,
       lineTotalCents: line.priced.lineTotalCents,
     })),
   };
@@ -137,6 +160,10 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
     throw new HttpError(400, "Bitte die Lieferstraße angeben.", "ADDRESS");
   }
   assertPaymentReady(input.paymentMethod);
+  const qaOrder = isQaNotes(input.notes) || isQaIdempotencyKey(input.idempotencyKey);
+  if (qaOrder && !isQaNotes(input.notes)) {
+    input = { ...input, notes: `${QA_NOTES_PREFIX} ${input.notes}`.trim() };
+  }
   const priced = await priceItems(input.items);
   const latitude = input.address.latitude ?? input.latitude;
   const longitude = input.address.longitude ?? input.longitude;
@@ -207,6 +234,7 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
           notes: input.notes,
           subtotalCents: priced.subtotalCents,
           discountCents,
+          productDiscountCents: priced.productDiscountCents,
           couponCode: coupon?.couponCode ?? null,
           couponSummary: coupon?.couponSummary ?? null,
           deliveryFeeCents: allowance.decision.deliveryFeeCents,
@@ -220,6 +248,9 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
               variantLabel: line.variant.label,
               variantDetail: line.variant.detail,
               unitPriceCents: line.priced.unitPriceCents,
+              originalUnitPriceCents: line.original.unitPriceCents,
+              discountPercent: line.discountPercent,
+              productDiscountCents: line.productDiscountCents,
               quantity: line.quantity,
               lineTotalCents: line.priced.lineTotalCents,
               customizationJson: {
@@ -269,15 +300,18 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
       });
 
       const code = orderCode(created.publicNumber);
+      // QA orders stay visible in admin for lifecycle testing but skip customer push copy.
       await tx.notification.create({
         data: {
           audience: "ADMIN",
           orderId: created.id,
-          title: `Neue Bestellung ${code}`,
-          body: `${created.customerFirstName} ${created.customerLastName} · ${created.customerPhone}`,
+          title: qaOrder ? `QA-Bestellung ${code}` : `Neue Bestellung ${code}`,
+          body: qaOrder
+            ? `[PB-QA] Testdaten — nicht zubereiten · ${created.customerFirstName} ${created.customerLastName}`
+            : `${created.customerFirstName} ${created.customerLastName} · ${created.customerPhone}`,
         },
       });
-      if (userId) {
+      if (userId && !qaOrder) {
         await tx.notification.create({
           data: {
             audience: "CUSTOMER",
@@ -291,15 +325,16 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
       await tx.realtimeOutbox.create({
         data: {
           type: "order.created",
-          payload: JSON.parse(JSON.stringify({ eventId: randomUUID(), order: presentOrder(created) })),
+          payload: JSON.parse(JSON.stringify({ eventId: randomUUID(), order: presentOrder(created), qa: qaOrder })),
         },
       });
       return created;
     });
 
     const duplicate = Boolean(input.idempotencyKey && order.trackingTokenHash !== hashToken(trackingToken));
+    // Still publish so admin polling sees QA orders; kitchen SMS/email is not used.
     if (!duplicate) schedulePublish();
-    return { ...presentOrder(order), trackingToken: duplicate ? undefined : trackingToken };
+    return { ...presentOrder(order), trackingToken: duplicate ? undefined : trackingToken, qa: qaOrder };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && input.idempotencyKey) {
       const existing = await prisma.order.findUnique({
@@ -355,6 +390,8 @@ export async function collectCashPayment(orderId: string) {
     return current;
   });
   schedulePublish();
+  const { syncInvoicePayment } = await import("../invoices/invoice.service.js");
+  await syncInvoicePayment(orderId);
   return presentOrder(updated);
 }
 
@@ -364,6 +401,7 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
   if (existing.status === status) {
     const current = await prisma.order.findUnique({ where: { id: orderId }, include: orderInclude });
     if (!current) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
+    await settleInvoice(orderId, status);
     return presentOrder(current);
   }
   if (!canTransitionOrderStatus(existing.status, status)) {
@@ -406,7 +444,17 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
     return updated;
   });
   schedulePublish();
+  await settleInvoice(order.id, status);
   return presentOrder(order);
+}
+
+async function settleInvoice(orderId: string, status: OrderStatus) {
+  const { creditInvoiceForOrder, issueInvoiceForOrder, syncInvoicePayment } = await import("../invoices/invoice.service.js");
+  if (status === "CANCELLED" || status === "REJECTED") await creditInvoiceForOrder(orderId);
+  else if ((["ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "COMPLETED"] as OrderStatus[]).includes(status)) {
+    await issueInvoiceForOrder(orderId);
+  }
+  await syncInvoicePayment(orderId);
 }
 
 export async function getOwnOrder(userId: string, orderId: string) {

@@ -80,3 +80,37 @@ export function assertChoiceSelection(groups: ChoiceGroupSelection[], selectedId
 export function orderTotalCents(lineTotals: number[], deliveryFeeCents: number) {
   return lineTotals.reduce((sum, line) => sum + line, 0) + deliveryFeeCents;
 }
+
+/** Percent off the original base price. Choices and extras stay at their own prices. */
+export function discountBaseCents(originalCents: number, percent: number) {
+  if (!Number.isInteger(originalCents) || originalCents < 0) throw new Error("Preis ungültig.");
+  if (!Number.isInteger(percent) || percent <= 0) return originalCents;
+  if (percent >= 100) throw new Error("Rabatt muss größer als 0 % und kleiner als 100 % sein.");
+  return Math.round((originalCents * (100 - percent)) / 100);
+}
+
+export function activeDiscountPercent(
+  input: { discountPercent?: number | null; discountStartsAt?: Date | string | null; discountEndsAt?: Date | string | null },
+  now = new Date(),
+) {
+  const percent = input.discountPercent ?? 0;
+  if (!Number.isInteger(percent) || percent <= 0 || percent >= 100) return 0;
+  const starts = input.discountStartsAt ? new Date(input.discountStartsAt) : null;
+  const ends = input.discountEndsAt ? new Date(input.discountEndsAt) : null;
+  if (starts && !Number.isNaN(starts.getTime()) && starts.getTime() > now.getTime()) return 0;
+  if (ends && !Number.isNaN(ends.getTime()) && ends.getTime() <= now.getTime()) return 0;
+  return percent;
+}
+
+export function discountScheduleStatus(
+  input: { discountPercent?: number | null; discountStartsAt?: Date | string | null; discountEndsAt?: Date | string | null },
+  now = new Date(),
+) {
+  const percent = input.discountPercent ?? 0;
+  if (!Number.isInteger(percent) || percent <= 0) return "none" as const;
+  const starts = input.discountStartsAt ? new Date(input.discountStartsAt) : null;
+  const ends = input.discountEndsAt ? new Date(input.discountEndsAt) : null;
+  if (starts && starts.getTime() > now.getTime()) return "scheduled" as const;
+  if (ends && ends.getTime() <= now.getTime()) return "expired" as const;
+  return "active" as const;
+}

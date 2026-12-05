@@ -1,11 +1,23 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { getDataDir } from "@/server/db/data-dir";
 import { HttpError } from "@/server/utils/http";
 
 async function readJson<T>(name: string): Promise<T> {
-  const file = path.resolve(process.cwd(), getDataDir(), name);
-  return JSON.parse(await readFile(file, "utf8")) as T;
+  const candidates = [
+    path.resolve(process.cwd(), getDataDir(), name),
+    path.resolve(process.cwd(), "data", name),
+    path.resolve(process.cwd(), "..", "data", name),
+  ];
+  for (const file of candidates) {
+    try {
+      await access(file);
+      return JSON.parse(await readFile(file, "utf8")) as T;
+    } catch {
+      continue;
+    }
+  }
+  throw new Error(`ENOENT: no such file or directory, open '${candidates[0]}'`);
 }
 
 export function cleanLegalContent(heading: string, content: string) {

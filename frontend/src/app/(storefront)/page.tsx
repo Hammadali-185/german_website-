@@ -2,7 +2,7 @@ import { DeliveryChecker } from "@/components/delivery/DeliveryChecker";
 import { HomeHero } from "@/components/home/HomeHero";
 import { Reveal } from "@/components/motion/Reveal";
 import { loadAreas, loadSite } from "@/lib/catalog";
-import { formatEuro } from "@/lib/format";
+import { PriceTag } from "@/components/products/PriceTag";
 import Link from "next/link";
 
 export default async function HomePage() {
@@ -81,7 +81,7 @@ export default async function HomePage() {
                     <p className="text-[11px] text-mute">Nr. {product.sku}</p>
                     <h3 className="mt-0.5 font-display text-xl leading-tight sm:text-2xl">{product.name}</h3>
                     <p className="mt-1 line-clamp-2 text-xs text-mute sm:text-sm">{product.description}</p>
-                    <p className="mt-3 text-sm font-medium text-brand">ab {formatEuro(product.fromPriceCents)}</p>
+                    <PriceTag cents={product.fromPriceCents} originalCents={product.originalFromPriceCents} percent={product.discountPercent} prefix="ab " className="mt-3 text-sm text-brand" />
                   </div>
                 </Link>
               </Reveal>
@@ -120,7 +120,7 @@ export default async function HomePage() {
                     <h3 className="mt-0.5 font-display text-lg leading-tight sm:text-xl">{offer.name}</h3>
                     <p className="mt-1 line-clamp-2 text-xs leading-5 text-cream/75">{offer.description}</p>
                     <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-3">
-                      <p className="text-sm font-medium text-white">{formatEuro(offer.fromPriceCents)}</p>
+                      <PriceTag cents={offer.fromPriceCents} originalCents={offer.originalFromPriceCents} percent={offer.discountPercent} className="text-sm text-white [&_del]:text-white/60" />
                       <Link
                         href="/offers"
                         className="inline-flex min-h-9 items-center justify-center rounded-full bg-brand px-3.5 text-xs font-semibold text-white transition hover:bg-brand-deep sm:text-sm"

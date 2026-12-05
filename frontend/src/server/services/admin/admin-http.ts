@@ -21,6 +21,15 @@ import {
   updateVariant,
 } from "@/server/services/admin/catalog.service";
 import { customerOrders, listCustomers } from "@/server/services/admin/customers.service";
+import { renderInvoicePdf } from "@/server/services/invoices/invoice-pdf";
+import { applyDiscount, discountOverview, previewDiscount } from "@/server/services/discounts/discount.service";
+import {
+  getInvoice,
+  getInvoiceSettings,
+  issueInvoiceByReference,
+  listInvoices,
+  updateInvoiceSettings,
+} from "@/server/services/invoices/invoice.service";
 
 export type AdminResult = {
   status?: number;
@@ -167,15 +176,22 @@ export async function handleAdminRequest(input: {
 
   if (method === "GET" && join === "stats") {
     const start = berlinDayStart();
+    // Exclude isolated QA audit orders from business KPIs (notes / idempotency markers).
+    const notQa = {
+      AND: [
+        { NOT: { notes: { startsWith: "[PB-QA]" } } },
+        { NOT: { idempotencyKey: { startsWith: "pb-qa-" } } },
+      ],
+    };
     const [totalOrders, pendingOrders, completedOrders, todayOrders, recent] = await Promise.all([
-      prisma.order.count(),
-      prisma.order.count({ where: { status: "PENDING" } }),
-      prisma.order.count({ where: { status: "COMPLETED" } }),
+      prisma.order.count({ where: notQa }),
+      prisma.order.count({ where: { status: "PENDING", ...notQa } }),
+      prisma.order.count({ where: { status: "COMPLETED", ...notQa } }),
       prisma.order.findMany({
-        where: { createdAt: { gte: start }, status: { notIn: ["REJECTED", "CANCELLED"] } },
+        where: { createdAt: { gte: start }, status: { notIn: ["REJECTED", "CANCELLED"] }, ...notQa },
         select: { totalCents: true },
       }),
-      prisma.order.findMany({ orderBy: { createdAt: "desc" }, take: 8, include: { payment: true } }),
+      prisma.order.findMany({ where: notQa, orderBy: { createdAt: "desc" }, take: 8, include: { payment: true } }),
     ]);
     return {
       body: {
@@ -252,13 +268,37 @@ export async function handleAdminRequest(input: {
     z.object({ collected: z.literal(true) }).parse(body);
     return { body: withPaypalPresentation(await collectCashPayment(path[1])) };
   }
+  if (method === "DELETE" && join === "orders/qa") {
+    // Cleanup only isolated QA audit orders created during testing.
+    const deleted = await prisma.$transaction(async (tx) => {
+      const qaOrders = await tx.order.findMany({
+        where: {
+          OR: [{ notes: { startsWith: "[PB-QA]" } }, { idempotencyKey: { startsWith: "pb-qa-" } }],
+        },
+        select: { id: true },
+      });
+      const ids = qaOrders.map((order) => order.id);
+      if (!ids.length) return { count: 0 };
+      await tx.invoiceEvent.deleteMany({ where: { invoice: { orderId: { in: ids } } } });
+      await tx.invoiceItem.deleteMany({ where: { invoice: { orderId: { in: ids } } } });
+      await tx.invoice.deleteMany({ where: { orderId: { in: ids } } });
+      await tx.notification.deleteMany({ where: { orderId: { in: ids } } });
+      await tx.orderStatusEvent.deleteMany({ where: { orderId: { in: ids } } });
+      await tx.orderItem.deleteMany({ where: { orderId: { in: ids } } });
+      await tx.payment.deleteMany({ where: { orderId: { in: ids } } });
+      await tx.couponRedemption.deleteMany({ where: { orderId: { in: ids } } }).catch(() => undefined);
+      const result = await tx.order.deleteMany({ where: { id: { in: ids } } });
+      return { count: result.count };
+    });
+    return { body: { ok: true, deleted: deleted.count } };
+  }
   if (method === "POST" && path[0] === "orders" && path[2] === "paypal" && path[3] === "verify") {
     z.object({ verified: z.literal(true) }).parse(body);
-    throw new HttpError(503, "PayPal ist derzeit nicht verfügbar.", "PAYMENT_NOT_CONFIGURED");
+    return { body: withPaypalPresentation(await verifyPaypalPayment(path[1], adminUserId)) };
   }
   if (method === "POST" && path[0] === "orders" && path[2] === "paypal" && path[3] === "fail") {
     z.object({ failed: z.literal(true) }).parse(body);
-    throw new HttpError(503, "PayPal ist derzeit nicht verfügbar.", "PAYMENT_NOT_CONFIGURED");
+    return { body: withPaypalPresentation(await markPaypalPaymentFailed(path[1], adminUserId)) };
   }
 
   if (method === "GET" && join === "notifications") return { body: await listAdminNotifications() };
@@ -476,8 +516,113 @@ export async function handleAdminRequest(input: {
     return { body: await prisma.contactMessage.findMany({ orderBy: { createdAt: "desc" }, take: 100 }) };
   }
 
-  void adminUserId;
-  void verifyPaypalPayment;
-  void markPaypalPaymentFailed;
+  if (path[0] === "discounts") {
+    if (method === "GET" && path.length === 1) {
+      const filters = z
+        .object({
+          q: z.string().optional(),
+          categoryId: z.string().optional(),
+          status: z.enum(["", "active", "none", "scheduled", "expired"]).optional(),
+          percent: z.coerce.number().int().optional(),
+          page: z.coerce.number().int().min(1).default(1),
+          pageSize: z.coerce.number().int().min(1).max(100).default(20),
+        })
+        .parse(q);
+      return { body: await discountOverview(filters, filters.page, filters.pageSize) };
+    }
+    if (method === "POST" && (join === "discounts/preview" || join === "discounts/apply")) {
+      const action = z
+        .object({
+          productIds: z.array(z.string()).optional(),
+          categoryId: z.string().optional(),
+          all: z.boolean().optional(),
+          matching: z.boolean().optional(),
+          filters: z
+            .object({
+              q: z.string().optional(),
+              categoryId: z.string().optional(),
+              status: z.enum(["", "active", "none", "scheduled", "expired"]).optional(),
+              percent: z.number().int().nullable().optional(),
+            })
+            .optional(),
+          percent: z.number().int().nullable(),
+          startsAt: z.string().nullable().optional(),
+          endsAt: z.string().nullable().optional(),
+        })
+        .parse(body);
+      if (join === "discounts/preview") return { body: await previewDiscount(action) };
+      return { body: await applyDiscount(action) };
+    }
+  }
+
+  if (path[0] === "invoices") {
+    if (method === "GET" && path.length === 1) {
+      const parsed = z
+        .object({
+          q: z.string().optional(),
+          paymentStatus: z.enum(["UNPAID", "NOT_CONFIGURED", "PENDING", "PAID", "FAILED"]).optional(),
+          paymentMethod: z.enum(["CASH", "PAYPAL", "CARD", "SOFORT"]).optional(),
+          invoiceStatus: z.enum(["ISSUED", "CANCELLED"]).optional(),
+          kind: z.enum(["INVOICE", "CREDIT_NOTE"]).optional(),
+          from: z.string().optional(),
+          to: z.string().optional(),
+          sort: z.enum(["newest", "oldest", "total", "number", "customer"]).default("newest"),
+          page: z.coerce.number().int().min(1).default(1),
+          pageSize: z.coerce.number().int().min(1).max(50).default(20),
+        })
+        .parse(q);
+      return { body: await listInvoices(parsed) };
+    }
+    if (method === "GET" && join === "invoices/settings") return { body: await getInvoiceSettings() };
+    if (method === "PATCH" && join === "invoices/settings") {
+      const parsed = z
+        .object({
+          legalName: z.string().trim().max(160),
+          tradeName: z.string().trim().max(160),
+          street: z.string().trim().max(160),
+          postalCode: z.string().trim().max(20),
+          city: z.string().trim().max(80),
+          country: z.string().trim().max(80),
+          phone: z.string().trim().max(40),
+          email: z.string().trim().max(160),
+          vatId: z.string().trim().max(40),
+          taxNumber: z.string().trim().max(40),
+          logoUrl: z.string().trim().max(500),
+          prefix: z.string().trim().min(1).max(12),
+          footerText: z.string().trim().max(1000),
+          paymentTerms: z.string().trim().max(500),
+        })
+        .parse(body);
+      return { body: await updateInvoiceSettings(parsed) };
+    }
+    if (method === "POST" && join === "invoices/issue") {
+      const parsed = z.object({ reference: z.string().trim().min(1).max(80) }).parse(body);
+      return { status: 201, body: await issueInvoiceByReference(parsed.reference) };
+    }
+    if (method === "GET" && path.length === 2) return { body: await getInvoice(path[1]) };
+    if (method === "GET" && path.length === 3 && path[2] === "pdf") {
+      const invoice = await getInvoice(path[1]);
+      const pdf = await renderInvoicePdf(invoice);
+      return {
+        body: pdf.toString("base64"),
+        headers: {
+          "content-type": "application/pdf",
+          "content-disposition": `attachment; filename="${invoice.number}.pdf"`,
+          "x-content-type-options": "nosniff",
+        },
+      };
+    }
+    if (method === "POST" && path.length === 3 && path[2] === "collect-cash") {
+      const invoice = await getInvoice(path[1]);
+      if (invoice.kind !== "INVOICE" || invoice.status !== "ISSUED") {
+        throw new HttpError(409, "Diese Rechnung kann nicht kassiert werden.", "INVOICE_CLOSED");
+      }
+      if (invoice.paymentMethod !== "CASH") {
+        throw new HttpError(409, "Nur Barzahlungen können hier als kassiert markiert werden.", "CASH_ONLY");
+      }
+      return { body: withPaypalPresentation(await collectCashPayment(invoice.orderId)) };
+    }
+  }
+
   throw new HttpError(404, "Admin-Route nicht gefunden.", "NOT_FOUND");
 }

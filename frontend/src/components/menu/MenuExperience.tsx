@@ -2,7 +2,7 @@
 
 import { CartPanel } from "@/components/cart/CartPanel";
 import { ProductDialog } from "@/components/products/ProductDialog";
-import { formatEuro } from "@/lib/format";
+import { PriceTag } from "@/components/products/PriceTag";
 import { useCart } from "@/store/cart";
 import type { Category, Product } from "@/types/catalog";
 import { Search } from "lucide-react";
@@ -47,6 +47,8 @@ export function MenuExperience({
       name: product.name,
       variantLabel: variant.label,
       basePriceCents: variant.priceCents,
+      originalBasePriceCents: variant.originalPriceCents ?? variant.priceCents,
+      discountPercent: variant.discountPercent ?? 0,
       includedExtraCount: variant.includedExtraCount,
       choices: [],
       extras: [],
@@ -100,7 +102,7 @@ export function MenuExperience({
                 </div>
               </button>
               <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-ink/5 px-2.5 py-2.5 sm:px-3 lg:px-4 lg:py-3">
-                <p className="text-sm font-medium lg:text-base">ab {formatEuro(product.fromPriceCents)}</p>
+                <PriceTag cents={product.fromPriceCents} originalCents={product.originalFromPriceCents} percent={product.discountPercent} prefix="ab " className="text-sm lg:text-base" />
                 <button type="button" onClick={() => quickAdd(product)} disabled={!product.available} className="min-h-9 rounded-full bg-brand px-3.5 text-xs font-semibold text-white transition hover:bg-brand-deep disabled:opacity-40 sm:text-sm lg:min-h-10 lg:px-4">
                   {product.customizable ? "Auswählen" : "Hinzufügen"}
                 </button>

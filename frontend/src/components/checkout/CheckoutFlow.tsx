@@ -20,10 +20,22 @@ type Method = {
   reason: string | null;
   mode?: "manual" | null;
   receiverEmail?: string | null;
+  paymentLink?: string | null;
   currency?: "EUR" | null;
 };
 type Area = { id: string; postalCode: string; locality: string; minimumOrderCents: number; deliveryFeeCents: number | null };
-type Quote = { subtotalCents: number; discountCents?: number; couponCode?: string | null; couponSummary?: string | null; deliveryFeeCents: number; totalCents: number; minimumOrderCents: number; distanceKm?: number | null };
+type Quote = {
+  subtotalCents: number;
+  originalSubtotalCents?: number;
+  productDiscountCents?: number;
+  discountCents?: number;
+  couponCode?: string | null;
+  couponSummary?: string | null;
+  deliveryFeeCents: number;
+  totalCents: number;
+  minimumOrderCents: number;
+  distanceKm?: number | null;
+};
 type PlacedOrder = {
   id: string;
   publicNumber: number;
@@ -38,6 +50,21 @@ type PlacedOrder = {
 };
 
 const steps = ["Lieferung", "Kontakt", "Adresse", "Hinweise", "Zahlung", "Prüfen"];
+
+function openPaypalCheckoutLink(baseLink: string, amountCents: number) {
+  const amount = (Math.max(0, amountCents) / 100).toFixed(2);
+  const trimmed = baseLink.trim().replace(/\/$/, "");
+  const isMe = /paypal\.me\//i.test(trimmed) || /paypal\.com\/paypalme\//i.test(trimmed);
+  let link = trimmed;
+  if (amountCents > 0 && isMe && !/\/\d+(?:[.,]\d{1,2})?$/i.test(trimmed)) {
+    link = `${trimmed}/${amount}`;
+  } else if (amountCents > 0 && /cgi-bin\/webscr/i.test(trimmed)) {
+    const url = new URL(trimmed);
+    url.searchParams.set("amount", amount);
+    link = url.toString();
+  }
+  window.open(link, "_blank", "noopener,noreferrer");
+}
 
 export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
   const lines = useCart((state) => state.lines);
@@ -354,18 +381,37 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
 
         {step === 4 ? (
           <div className="mt-6 grid gap-3">
-            {methods.map((method) => (
+            {methods.filter((method) => method.available).map((method) => (
               <label key={method.method} className={`border p-4 ${!method.available ? "opacity-60" : ""}`}>
-                <input type="radio" name="payment" disabled={!method.available} checked={paymentMethod === method.method} onChange={() => setPaymentMethod(method.method)} />
-                <span className="ml-2">{method.label}{method.method === "PAYPAL" && method.mode === "manual" ? " (manuelle Überweisung)" : ""}</span>
+                <input
+                  type="radio"
+                  name="payment"
+                  disabled={!method.available}
+                  checked={paymentMethod === method.method}
+                  onChange={() => {
+                    setPaymentMethod(method.method);
+                    if (method.method === "PAYPAL" && method.paymentLink) {
+                      openPaypalCheckoutLink(method.paymentLink, quote?.totalCents ?? subtotal);
+                    }
+                  }}
+                />
+                <span className="ml-2">{method.label}</span>
                 {!method.available && method.reason ? <span className="mt-1 block text-sm text-mute">{method.reason}</span> : null}
               </label>
             ))}
-            {paymentMethod === "PAYPAL" && selectedPaypal?.receiverEmail ? (
+            {paymentMethod === "PAYPAL" && (selectedPaypal?.paymentLink || selectedPaypal?.receiverEmail) ? (
               <div className="border border-ink/10 bg-white p-4 text-sm">
-                <p>Nach der Bestellung siehst du den genauen Betrag und die PayPal-Empfängeradresse.</p>
-                <p className="mt-2">Empfänger: <code className="break-all">{selectedPaypal.receiverEmail}</code></p>
-                <p className="mt-2 text-mute">Es gibt keine automatische PayPal-Checkout-Zahlung. Du überweist selbst und trägst danach die Transaktions-ID ein. Bezahlt ist die Bestellung erst nach Prüfung durch das Restaurant.</p>
+                <p>PayPal ist ausgewählt. Beim Klick öffnet sich der PayPal-Link. Nach der Bestellung kannst du erneut zu PayPal und danach die Transaktions-ID eintragen.</p>
+                {selectedPaypal.receiverEmail ? <p className="mt-2">Empfänger: <code className="break-all">{selectedPaypal.receiverEmail}</code></p> : null}
+                {selectedPaypal.paymentLink ? (
+                  <button
+                    type="button"
+                    className="mt-3 min-h-11 w-full bg-[#0070ba] px-4 text-sm font-semibold text-white hover:bg-[#005ea6]"
+                    onClick={() => openPaypalCheckoutLink(selectedPaypal.paymentLink!, quote?.totalCents ?? subtotal)}
+                  >
+                    PayPal-Link öffnen
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -373,7 +419,13 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
 
         {step === 5 && quote ? (
           <div className="mt-6 bg-white p-5">
-            <p className="flex justify-between text-sm"><span>Zwischensumme</span><span>{formatEuro(quote.subtotalCents)}</span></p>
+            {quote.productDiscountCents ? (
+              <>
+                <p className="flex justify-between text-sm"><span>Ursprüngliche Summe</span><span>{formatEuro(quote.originalSubtotalCents ?? quote.subtotalCents)}</span></p>
+                <p className="mt-2 flex justify-between text-sm"><span>Produktrabatt</span><span>−{formatEuro(quote.productDiscountCents)}</span></p>
+              </>
+            ) : null}
+            <p className="mt-2 flex justify-between text-sm"><span>Zwischensumme</span><span>{formatEuro(quote.subtotalCents)}</span></p>
             <label className="mt-3 block text-sm">Gutscheincode
               <input value={couponCode} onChange={(event) => setCouponCode(event.target.value)} className="mt-1 w-full border border-ink/15 px-3 py-2" placeholder="Optional" />
             </label>
@@ -383,8 +435,21 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
             <p className="mt-4 flex flex-wrap items-end justify-between gap-2 font-display text-3xl"><span>Gesamt</span><span>{formatEuro(quote.totalCents)}</span></p>
             <p className="mt-3 text-xs text-mute">Der Betrag wurde vom Server aus der aktuellen Karte berechnet.</p>
             {quote.distanceKm != null ? <p className="mt-2 text-sm text-mute">Entfernung zum Shop: {quote.distanceKm.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km</p> : null}
-            {paymentMethod === "PAYPAL" && selectedPaypal?.receiverEmail ? (
-              <p className="mt-3 text-sm text-mute">Zahlung per PayPal an {selectedPaypal.receiverEmail}. Bitte genau {formatEuro(quote.totalCents)} senden.</p>
+            {paymentMethod === "PAYPAL" ? (
+              <div className="mt-3 space-y-2 text-sm">
+                <p className="text-mute">
+                  Zahlung per PayPal{selectedPaypal?.receiverEmail ? ` an ${selectedPaypal.receiverEmail}` : ""}. Bitte genau {formatEuro(quote.totalCents)} senden.
+                </p>
+                {selectedPaypal?.paymentLink ? (
+                  <button
+                    type="button"
+                    className="min-h-11 w-full bg-[#0070ba] px-4 text-sm font-semibold text-white hover:bg-[#005ea6]"
+                    onClick={() => openPaypalCheckoutLink(selectedPaypal.paymentLink!, quote.totalCents)}
+                  >
+                    PayPal-Link öffnen · {formatEuro(quote.totalCents)}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : null}

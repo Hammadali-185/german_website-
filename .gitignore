@@ -8,3 +8,5 @@ coverage/
 data/cache/
 frontend/tsconfig.tsbuildinfo
 backend/tsconfig.tsbuildinfo
+.vercel
+.env*

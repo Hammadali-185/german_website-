@@ -6,7 +6,12 @@ import { HttpError } from "@/server/utils/http";
 import { hashToken } from "@/server/utils/password";
 import { schedulePublish } from "@/server/services/realtime/publish";
 import { orderInclude, presentOrder } from "../orders/orders.service.js";
-import { paypalManualInstructions, paypalReceiverEmail } from "./payments.service.js";
+import {
+  paypalConfiguredPaymentLink,
+  paypalManualInstructions,
+  paypalMeUsername,
+  paypalReceiverEmail,
+} from "./payments.service.js";
 
 export const paypalTransactionIdSchema = {
   min: 8,
@@ -35,8 +40,8 @@ export function assertValidPaypalTransactionId(raw: string) {
 }
 
 function assertPaypalConfigured() {
-  if (!paypalReceiverEmail()) {
-    throw new HttpError(503, "PayPal-Empfängeradresse fehlt.", "PAYMENT_NOT_CONFIGURED");
+  if (!paypalReceiverEmail() && !paypalMeUsername() && !paypalConfiguredPaymentLink()) {
+    throw new HttpError(503, "PayPal ist nicht konfiguriert.", "PAYMENT_NOT_CONFIGURED");
   }
 }
 
@@ -207,6 +212,8 @@ export async function verifyPaypalPayment(orderId: string, adminUserId: string) 
   });
 
   schedulePublish();
+  const { syncInvoicePayment } = await import("../invoices/invoice.service.js");
+  await syncInvoicePayment(updated);
   const current = await prisma.order.findUnique({ where: { id: updated }, include: orderInclude });
   if (!current) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
   return withPaypalPresentation(presentOrder(current));
@@ -269,6 +276,8 @@ export async function markPaypalPaymentFailed(orderId: string, adminUserId: stri
   });
 
   schedulePublish();
+  const { syncInvoicePayment } = await import("../invoices/invoice.service.js");
+  await syncInvoicePayment(updated);
   const current = await prisma.order.findUnique({ where: { id: updated }, include: orderInclude });
   if (!current) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
   return withPaypalPresentation(presentOrder(current));

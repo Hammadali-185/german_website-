@@ -16,6 +16,8 @@ export type CartLine = {
   variantLabel: string;
   quantity: number;
   basePriceCents: number;
+  originalBasePriceCents?: number;
+  discountPercent?: number;
   includedExtraCount: number;
   choices: CartChoice[];
   extras: CartExtra[];

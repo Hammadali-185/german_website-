@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
-import { resolveProductImage } from "@pizzablitz/shared";
+import { activeDiscountPercent, discountBaseCents, resolveProductImage } from "@pizzablitz/shared";
 import { prisma } from "@/server/db/prisma";
+import { ensureDiscountStorage } from "@/server/services/discounts/discount-schema";
 import { HttpError } from "@/server/utils/http";
 
 const detailInclude = {
@@ -30,16 +31,22 @@ const listInclude = {
 type DetailProduct = Prisma.ProductGetPayload<{ include: typeof detailInclude }>;
 type ListProduct = Prisma.ProductGetPayload<{ include: typeof listInclude }>;
 
-function fromPrice(prices: number[]) {
-  return prices.length ? Math.min(...prices) : 0;
+function salePrices(product: { discountPercent: number | null; discountStartsAt: Date | null; discountEndsAt: Date | null }, prices: number[]) {
+  const percent = activeDiscountPercent(product);
+  const priced = prices.map((original) => ({ original, sale: discountBaseCents(original, percent) }));
+  const cheapest = priced.reduce((best, price) => (price.sale < best.sale ? price : best), priced[0] ?? { original: 0, sale: 0 });
+  return { percent, fromPriceCents: cheapest.sale, originalFromPriceCents: cheapest.original };
 }
 
 export function toDetail(product: DetailProduct) {
+  const sale = salePrices(product, product.variants.map((variant) => variant.priceCents));
   const variants = product.variants.map((variant) => ({
     id: variant.id,
     label: variant.label,
     detail: variant.detail,
-    priceCents: variant.priceCents,
+    priceCents: discountBaseCents(variant.priceCents, sale.percent),
+    originalPriceCents: variant.priceCents,
+    discountPercent: sale.percent,
     includedExtraCount: variant.includedExtraCount,
     sourcePriceId: variant.sourcePriceId,
     choiceGroups: variant.choiceGroups.map((group) => ({
@@ -80,17 +87,22 @@ export function toDetail(product: DetailProduct) {
         storedImage: product.image,
       }) ?? product.category.image,
     category: { id: product.category.id, slug: product.category.slug, name: product.category.name },
-    fromPriceCents: fromPrice(variants.map((variant) => variant.priceCents)),
+    fromPriceCents: sale.fromPriceCents,
+    originalFromPriceCents: sale.originalFromPriceCents,
+    discountPercent: sale.percent,
     variants,
   };
 }
 
 export function toListItem(product: ListProduct) {
+  const sale = salePrices(product, product.variants.map((variant) => variant.priceCents));
   const variants = product.variants.map((variant) => ({
     id: variant.id,
     label: variant.label,
     detail: variant.detail,
-    priceCents: variant.priceCents,
+    priceCents: discountBaseCents(variant.priceCents, sale.percent),
+    originalPriceCents: variant.priceCents,
+    discountPercent: sale.percent,
     includedExtraCount: variant.includedExtraCount,
     choiceGroupCount: variant._count.choiceGroups,
     extraCount: variant._count.extraPrices,
@@ -113,7 +125,9 @@ export function toListItem(product: ListProduct) {
         storedImage: product.image,
       }) ?? product.category.image,
     category: { id: product.category.id, slug: product.category.slug, name: product.category.name },
-    fromPriceCents: fromPrice(variants.map((variant) => variant.priceCents)),
+    fromPriceCents: sale.fromPriceCents,
+    originalFromPriceCents: sale.originalFromPriceCents,
+    discountPercent: sale.percent,
     customizable: variants.length > 1 || variants.some((variant) => variant.choiceGroupCount > 0 || variant.extraCount > 0),
     variants,
   };
@@ -132,6 +146,7 @@ export async function listCategories() {
 }
 
 export async function listProducts(filter: { category?: string; offers?: boolean; q?: string; full?: boolean }) {
+  await ensureDiscountStorage();
   if (filter.full) {
     const products = await prisma.product.findMany({
       where: {
@@ -178,6 +193,7 @@ export async function listProducts(filter: { category?: string; offers?: boolean
 }
 
 export async function getProduct(id: string) {
+  await ensureDiscountStorage();
   const product = await prisma.product.findUnique({ where: { id }, include: detailInclude });
   if (!product) throw new HttpError(404, "Produkt nicht gefunden.", "NOT_FOUND");
   return toDetail(product);

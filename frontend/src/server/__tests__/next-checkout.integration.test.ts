@@ -74,7 +74,17 @@ describe("Next.js server checkout + sync (measured)", () => {
         });
       }
       if (createdHourId) await prisma.openingHours.delete({ where: { id: createdHourId } });
-      if (keys.length) await prisma.order.deleteMany({ where: { idempotencyKey: { in: keys } } });
+      const orders = await prisma.order.findMany({
+        where: { OR: [{ idempotencyKey: { in: keys } }, { idempotencyKey: { startsWith: "next-audit-" } }] },
+        select: { id: true },
+      });
+      const ids = orders.map((order) => order.id);
+      if (ids.length) {
+        await prisma.invoiceEvent.deleteMany({ where: { invoice: { orderId: { in: ids } } } });
+        await prisma.invoiceItem.deleteMany({ where: { invoice: { orderId: { in: ids } } } });
+        await prisma.invoice.deleteMany({ where: { orderId: { in: ids } } });
+        await prisma.order.deleteMany({ where: { id: { in: ids } } });
+      }
     } finally {
       // Persist measured timings for the audit report reader
       console.log("AUDIT_TIMINGS_MS", JSON.stringify(timings));
@@ -156,8 +166,8 @@ describe("Next.js server checkout + sync (measured)", () => {
     ).rejects.toMatchObject({ message: OUTSIDE_DELIVERY_RADIUS_MESSAGE, code: "RADIUS" });
   });
 
-  it("rejects disabled payment methods", async () => {
-    for (const paymentMethod of ["PAYPAL", "CARD", "SOFORT"] as const) {
+  it("rejects disabled card/sofort payment methods", async () => {
+    for (const paymentMethod of ["CARD", "SOFORT"] as const) {
       await expect(createOrder(deliveryInput({ idempotencyKey: key(paymentMethod), paymentMethod }))).rejects.toMatchObject({
         code: "PAYMENT_NOT_CONFIGURED",
       });

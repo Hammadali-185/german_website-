@@ -60,6 +60,8 @@ export type Variant = {
   label: string;
   detail: string;
   priceCents: number;
+  originalPriceCents?: number;
+  discountPercent?: number;
   includedExtraCount: number;
   choiceGroups: ChoiceGroup[];
   extras: ExtraOption[];
@@ -76,6 +78,8 @@ export type Product = {
   image: string | null;
   category: { slug: string; name: string };
   fromPriceCents: number;
+  originalFromPriceCents?: number;
+  discountPercent?: number;
   customizable: boolean;
   orderingEnabled: boolean;
   variants: Variant[];

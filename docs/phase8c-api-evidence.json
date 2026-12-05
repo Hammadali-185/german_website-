@@ -1,0 +1,92 @@
+{
+  "base": "http://127.0.0.1:3010",
+  "startedAt": "2026-12-03T06:09:57.572Z",
+  "checks": {
+    "invalidPayment": {
+      "status": 503,
+      "code": "PAYMENT_NOT_CONFIGURED"
+    },
+    "invalidCheckout": {
+      "status": 400,
+      "code": "VALIDATION"
+    },
+    "idempotency": {
+      "firstStatus": 201,
+      "secondStatus": 201,
+      "sameId": true,
+      "emailLowercased": true,
+      "trackingToken": true,
+      "orderId": "cmx75nrwm0001v2v068b3g3f1",
+      "trackingTokenValue": "a63e8afdc68bc8a753c4ffd40f3740a100e535cc8b0a4a669447d2d4b5448c1e"
+    },
+    "radiusReject": {
+      "status": 400,
+      "code": "RADIUS",
+      "message": "Sorry, we currently deliver only within 20 km of our shop."
+    },
+    "adminLogin": {
+      "status": 200,
+      "role": "ADMIN"
+    },
+    "customerDeniedAdmin": {
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    "statusLifecycle": [
+      {
+        "status": "ACCEPTED",
+        "patch": 200
+      },
+      {
+        "status": "PREPARING",
+        "patch": 200
+      },
+      {
+        "status": "READY_FOR_PICKUP",
+        "patch": 200
+      },
+      {
+        "status": "OUT_FOR_DELIVERY",
+        "patch": 409
+      },
+      {
+        "status": "DELIVERED",
+        "patch": 400
+      }
+    ],
+    "cashCollect": {
+      "createStatus": 201,
+      "collectStatus": 200,
+      "paymentStatus": "PAID",
+      "paidAt": true
+    },
+    "adminStats": {
+      "status": 200,
+      "keys": [
+        "totalOrders",
+        "pendingOrders",
+        "completedOrders",
+        "dailySalesCents",
+        "recent"
+      ]
+    },
+    "logout": {
+      "status": 200,
+      "userAfter": null
+    },
+    "unauthorizedAdmin": {
+      "status": 401,
+      "code": "AUTH"
+    },
+    "health": {
+      "status": 200,
+      "json": {
+        "ok": true,
+        "runtime": "next"
+      },
+      "setCookies": []
+    }
+  },
+  "errors": [],
+  "finishedAt": "2026-12-03T06:09:58.530Z"
+}

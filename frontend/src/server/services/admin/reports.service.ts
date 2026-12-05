@@ -51,6 +51,7 @@ async function attachDelivery(report: Awaited<ReturnType<typeof getAnalytics>>) 
       WHERE e."orderId" = o.id AND e.status::text = 'COMPLETED'
     ) done ON true
     WHERE o."createdAt" >= ${start}::timestamp AND o."createdAt" < ${end}::timestamp
+      AND NOT (o.notes LIKE '[PB-QA]%' OR COALESCE(o."idempotencyKey", '') LIKE 'pb-qa-%')
   `;
   const row = rows[0];
   const measured = numberFrom(row?.measured);

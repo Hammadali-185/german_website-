@@ -99,6 +99,8 @@ async function loadSiteFromDatabase(): Promise<SiteContent> {
       image: product.image,
       category: { slug: product.category.slug, name: product.category.name },
       fromPriceCents: product.fromPriceCents,
+      originalFromPriceCents: product.originalFromPriceCents,
+      discountPercent: product.discountPercent,
       customizable:
         "customizable" in product && typeof product.customizable === "boolean"
           ? product.customizable
@@ -110,6 +112,8 @@ async function loadSiteFromDatabase(): Promise<SiteContent> {
         label: variant.label,
         detail: variant.detail,
         priceCents: variant.priceCents,
+        originalPriceCents: variant.originalPriceCents,
+        discountPercent: variant.discountPercent,
         includedExtraCount: variant.includedExtraCount,
         choiceGroups: variant.choiceGroups,
         extras: variant.extras.map((extra) => ({

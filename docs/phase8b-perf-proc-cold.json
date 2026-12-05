@@ -1,0 +1,95 @@
+{
+  "base": "http://127.0.0.1:3010",
+  "trials": 3,
+  "startedAt": "2026-12-03T06:00:19.570Z",
+  "neon": {},
+  "http": {
+    "health": {
+      "n": 3,
+      "min": 3,
+      "median": 5,
+      "p95": 40,
+      "max": 40,
+      "samples": [
+        3,
+        5,
+        40
+      ]
+    },
+    "csrf": {
+      "n": 3,
+      "min": 3,
+      "median": 4,
+      "p95": 6,
+      "max": 6,
+      "samples": [
+        3,
+        4,
+        6
+      ]
+    },
+    "login": {
+      "n": 3,
+      "min": 70,
+      "median": 70,
+      "p95": 74,
+      "max": 74,
+      "samples": [
+        70,
+        70,
+        74
+      ]
+    },
+    "quote": {
+      "n": 3,
+      "min": 9,
+      "median": 10,
+      "p95": 10,
+      "max": 10,
+      "samples": [
+        9,
+        10,
+        10
+      ]
+    },
+    "createOrder": {
+      "n": 3,
+      "min": 20,
+      "median": 23,
+      "p95": 28,
+      "max": 28,
+      "samples": [
+        20,
+        23,
+        28
+      ]
+    },
+    "adminSync": {
+      "n": 3,
+      "min": 12,
+      "median": 15,
+      "p95": 17,
+      "max": 17,
+      "samples": [
+        12,
+        15,
+        17
+      ]
+    }
+  },
+  "functional": {
+    "csrfTokenPresent": true,
+    "csrfSetCookieSample": {
+      "hasSecure": false,
+      "hasHttpOnly": false,
+      "hasSameSiteLax": true
+    },
+    "csrfRejectStatus": 403,
+    "sessionCookie": true,
+    "adminMeRole": "ADMIN",
+    "customerRegisterStatus": 201,
+    "customerAdminSyncStatus": 403
+  },
+  "errors": [],
+  "finishedAt": "2026-12-03T06:00:20.346Z"
+}

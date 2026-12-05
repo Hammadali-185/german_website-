@@ -2,6 +2,7 @@ import { prisma } from "@/server/db/prisma";
 import { HttpError } from "@/server/utils/http";
 import { hashPassword, hashToken, newToken, verifyPassword } from "@/server/utils/password";
 import { publicUser } from "./auth.schema.js";
+import { ensureAdminFromEnv, readAdminEnvCredentials } from "./ensure-admin.js";
 
 const SESSION_MS = 1000 * 60 * 60 * 24 * 14;
 
@@ -23,7 +24,13 @@ export async function registerUser(input: { email: string; password: string; fir
 }
 
 export async function loginUser(email: string, password: string) {
-  const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+  const normalized = email.toLowerCase();
+  const adminEnv = readAdminEnvCredentials();
+  // Keep Neon ADMIN hash aligned with Vercel ADMIN_* without changing those credentials.
+  if (adminEnv.present && adminEnv.email === normalized) {
+    await ensureAdminFromEnv();
+  }
+  const user = await prisma.user.findUnique({ where: { email: normalized } });
   if (!user || !(await verifyPassword(user.passwordHash, password))) {
     throw new HttpError(401, "E-Mail oder Passwort ist falsch.", "AUTH");
   }

@@ -177,6 +177,9 @@ model Product {
   available        Boolean          @default(true)
   isOffer          Boolean          @default(false)
   sortOrder        Int              @default(0)
+  discountPercent  Int?
+  discountStartsAt DateTime?
+  discountEndsAt   DateTime?
   sourceProductId  String?
   categoryId       String
   category         Category         @relation(fields: [categoryId], references: [id], onDelete: Cascade)
@@ -305,6 +308,7 @@ model Order {
   notes              String          @default("")
   subtotalCents      Int
   discountCents      Int             @default(0)
+  productDiscountCents Int           @default(0)
   couponCode         String?
   couponSummary      String?
   deliveryFeeCents   Int
@@ -318,6 +322,7 @@ model Order {
   couponRedemption   CouponRedemption?
   statusEvents       OrderStatusEvent[]
   notifications      Notification[]
+  invoices           Invoice[]
 
   @@index([userId, createdAt])
   @@index([createdAt])
@@ -378,10 +383,13 @@ model OrderItem {
   productName         String
   variantLabel        String
   variantDetail       String @default("")
-  unitPriceCents      Int
-  quantity            Int
-  lineTotalCents      Int
-  customizationJson   Json
+  unitPriceCents         Int
+  originalUnitPriceCents Int?
+  discountPercent        Int      @default(0)
+  productDiscountCents   Int      @default(0)
+  quantity               Int
+  lineTotalCents         Int
+  customizationJson      Json
 }
 
 model Payment {
@@ -411,6 +419,93 @@ model PaymentEvent {
   createdAt   DateTime @default(now())
 
   @@index([paymentId, createdAt])
+}
+
+enum InvoiceKind {
+  INVOICE
+  CREDIT_NOTE
+}
+
+enum InvoiceStatus {
+  ISSUED
+  CANCELLED
+}
+
+model InvoiceSettings {
+  id            String   @id @default("default")
+  legalName     String   @default("")
+  tradeName     String   @default("")
+  street        String   @default("")
+  postalCode    String   @default("")
+  city          String   @default("")
+  country       String   @default("Deutschland")
+  phone         String   @default("")
+  email         String   @default("")
+  vatId         String   @default("")
+  taxNumber     String   @default("")
+  logoUrl       String   @default("")
+  prefix        String   @default("RE")
+  footerText    String   @default("")
+  paymentTerms  String   @default("Zahlbar bei Übergabe, sofern nicht anders angegeben.")
+  nextNumber    Int      @default(1)
+  updatedAt     DateTime @updatedAt
+}
+
+model Invoice {
+  id                 String         @id @default(cuid())
+  number             String         @unique
+  kind               InvoiceKind    @default(INVOICE)
+  status             InvoiceStatus  @default(ISSUED)
+  sequence           Int
+  orderId            String
+  order              Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderPublicNumber  Int
+  relatedInvoiceId   String?
+  customerName       String
+  customerEmail      String         @default("")
+  paymentMethod      PaymentMethod
+  paymentStatus      PaymentStatus
+  totalCents         Int
+  issuedAt           DateTime       @default(now())
+  businessJson       Json
+  customerJson       Json
+  totalsJson         Json
+  paymentJson        Json
+  taxNote            String         @db.Text
+  items              InvoiceItem[]
+  events             InvoiceEvent[]
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  @@unique([orderId, kind])
+  @@index([issuedAt])
+  @@index([customerName])
+  @@index([paymentStatus, issuedAt])
+}
+
+model InvoiceItem {
+  id              String  @id @default(cuid())
+  invoiceId       String
+  invoice         Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  position        Int
+  sku             String  @default("")
+  description     String  @db.Text
+  quantity        Int
+  unitPriceCents  Int
+  lineTotalCents  Int
+
+  @@index([invoiceId, position])
+}
+
+model InvoiceEvent {
+  id         String   @id @default(cuid())
+  invoiceId  String
+  invoice    Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  type       String
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  @@index([invoiceId, createdAt])
 }
 
 model ContactMessage {

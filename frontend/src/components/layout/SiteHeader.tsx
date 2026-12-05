@@ -49,7 +49,8 @@ export function SiteHeader({ restaurant }: { restaurant: Restaurant }) {
 
   useEffect(() => {
     const reserve = cartReady && count > 0 && !cartOpen && !pathname.startsWith("/checkout") && !pathname.startsWith("/admin");
-    document.body.style.paddingBottom = reserve ? "5.25rem" : "";
+    // Keep footer / legal links clear of the fixed mobile cart dock.
+    document.body.style.paddingBottom = reserve ? "6.5rem" : "";
     return () => {
       document.body.style.paddingBottom = "";
     };

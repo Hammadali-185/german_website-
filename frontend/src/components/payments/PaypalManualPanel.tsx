@@ -5,7 +5,8 @@ import { useState } from "react";
 
 export type PaypalManualInfo = {
   mode: "manual";
-  receiverEmail: string;
+  receiverEmail?: string | null;
+  paymentLink?: string | null;
   currency: "EUR";
   amountCents: number;
   note?: string;
@@ -21,14 +22,20 @@ type Props = {
   compact?: boolean;
 };
 
+function openPaypalLink(url: string) {
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 export function PaypalManualPanel({ info, onSubmitTransactionId, submitting = false, error = "", compact = false }: Props) {
   const [transactionId, setTransactionId] = useState(info.transactionId ?? "");
   const [copied, setCopied] = useState(false);
   const paid = info.status === "PAID";
   const failed = info.status === "FAILED";
   const hasReference = Boolean(info.transactionId);
+  const paymentLink = info.paymentLink?.trim() || null;
 
   async function copyEmail() {
+    if (!info.receiverEmail) return;
     try {
       await navigator.clipboard.writeText(info.receiverEmail);
       setCopied(true);
@@ -40,17 +47,31 @@ export function PaypalManualPanel({ info, onSubmitTransactionId, submitting = fa
 
   return (
     <div className={`border border-ink/10 bg-white ${compact ? "p-3" : "p-4"}`}>
-      <p className="text-sm font-medium">PayPal · manuelle Zahlung</p>
+      <p className="text-sm font-medium">PayPal</p>
       <p className="mt-2 text-sm text-mute">
-        Bitte den Betrag <span className="font-medium text-ink">{formatEuro(info.amountCents)}</span> ({info.currency}) an die PayPal-Adresse unten senden.
-        Die Bestellung wird erst bezahlt, nachdem das Restaurant die Zahlung in PayPal geprüft hat.
+        Bitte den Betrag <span className="font-medium text-ink">{formatEuro(info.amountCents)}</span> ({info.currency}) über PayPal senden.
+        Die Bestellung wird erst bezahlt, nachdem das Restaurant die Zahlung geprüft hat.
       </p>
-      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <code className="block flex-1 break-all border border-ink/10 bg-paper px-3 py-2 text-sm">{info.receiverEmail}</code>
-        <button type="button" className="min-h-11 border border-ink/15 px-3 text-sm" onClick={() => void copyEmail()}>
-          {copied ? "Kopiert" : "E-Mail kopieren"}
+
+      {paymentLink && !paid && !failed ? (
+        <button
+          type="button"
+          className="mt-4 min-h-12 w-full bg-[#0070ba] px-4 text-sm font-semibold text-white hover:bg-[#005ea6]"
+          onClick={() => openPaypalLink(paymentLink)}
+        >
+          Mit PayPal bezahlen
         </button>
-      </div>
+      ) : null}
+
+      {info.receiverEmail ? (
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <code className="block flex-1 break-all border border-ink/10 bg-paper px-3 py-2 text-sm">{info.receiverEmail}</code>
+          <button type="button" className="min-h-11 border border-ink/15 px-3 text-sm" onClick={() => void copyEmail()}>
+            {copied ? "Kopiert" : "E-Mail kopieren"}
+          </button>
+        </div>
+      ) : null}
+
       {info.note ? <p className="mt-2 text-xs text-mute">{info.note}</p> : null}
       {paid ? <p className="mt-3 text-sm text-mute">Zahlung bestätigt.</p> : null}
       {failed ? <p className="mt-3 text-sm text-brand">Zahlung als fehlgeschlagen markiert. Bitte das Restaurant kontaktieren.</p> : null}

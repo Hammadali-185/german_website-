@@ -46,6 +46,8 @@ type SummaryRow = {
   orderCount: unknown;
 };
 
+const notQa = Prisma.sql`(NOT (o.notes LIKE '[PB-QA]%' OR COALESCE(o."idempotencyKey", '') LIKE 'pb-qa-%'))`;
+
 function summaryQuery(start: string, end: string) {
   return prisma.$queryRaw<SummaryRow[]>`
     SELECT
@@ -62,6 +64,7 @@ function summaryQuery(start: string, end: string) {
     FROM "Order" o
     LEFT JOIN "Payment" p ON p."orderId" = o.id
     WHERE o."createdAt" >= ${start}::timestamp AND o."createdAt" < ${end}::timestamp
+      AND ${notQa}
   `;
 }
 
@@ -145,6 +148,7 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
       FROM "Order" o
       LEFT JOIN "Payment" p ON p."orderId" = o.id
       WHERE o."createdAt" >= ${currentStart}::timestamp AND o."createdAt" < ${currentEnd}::timestamp
+        AND ${notQa}
       GROUP BY 1
       ORDER BY 1
     `,
@@ -153,6 +157,7 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
       FROM "Order" o
       WHERE o."createdAt" >= ${currentStart}::timestamp AND o."createdAt" < ${currentEnd}::timestamp
         AND o.status::text NOT IN (${excluded})
+        AND ${notQa}
       GROUP BY o.fulfillment
     `,
     prisma.$queryRaw<ProductRow[]>`
@@ -161,6 +166,7 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
       JOIN "Order" o ON o.id = oi."orderId"
       WHERE o."createdAt" >= ${currentStart}::timestamp AND o."createdAt" < ${currentEnd}::timestamp
         AND o.status::text NOT IN (${excluded})
+        AND ${notQa}
       GROUP BY oi."productName", oi.sku
       ORDER BY SUM(oi.quantity) DESC, SUM(oi."lineTotalCents") DESC
       LIMIT 8
@@ -179,6 +185,7 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
       ) cat ON true
       WHERE o."createdAt" >= ${currentStart}::timestamp AND o."createdAt" < ${currentEnd}::timestamp
         AND o.status::text NOT IN (${excluded})
+        AND ${notQa}
       GROUP BY COALESCE(cat.name, 'Ohne Kategorie')
       ORDER BY SUM(oi."lineTotalCents") DESC
       LIMIT 8
@@ -187,6 +194,7 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
       SELECT o.status::text AS status, COUNT(*) AS count
       FROM "Order" o
       WHERE o."createdAt" >= ${currentStart}::timestamp AND o."createdAt" < ${currentEnd}::timestamp
+        AND ${notQa}
       GROUP BY o.status
     `,
     prisma.$queryRaw<HourRow[]>`
@@ -194,6 +202,7 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
       FROM "Order" o
       WHERE o."createdAt" >= ${currentStart}::timestamp AND o."createdAt" < ${currentEnd}::timestamp
         AND o.status::text NOT IN (${excluded})
+        AND ${notQa}
       GROUP BY 1
       ORDER BY 1
     `,
@@ -203,13 +212,15 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
         COUNT(*) FILTER (WHERE status::text IN ('ACCEPTED', 'PREPARING')) AS preparation,
         COUNT(*) FILTER (WHERE status::text = 'READY_FOR_PICKUP') AS ready,
         COUNT(*) FILTER (WHERE status::text = 'OUT_FOR_DELIVERY') AS delivery
-      FROM "Order"
+      FROM "Order" o
+      WHERE ${notQa}
     `,
     prisma.$queryRaw<OrderRow[]>`
       SELECT id, "publicNumber", status::text AS status, fulfillment::text AS fulfillment,
         "customerFirstName", "customerLastName", "customerPhone", "totalCents", "createdAt"
-      FROM "Order"
+      FROM "Order" o
       WHERE status::text = 'PENDING'
+        AND ${notQa}
       ORDER BY "createdAt" DESC
       LIMIT 8
     `,
@@ -218,6 +229,7 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
         "customerFirstName", "customerLastName", "customerPhone", "totalCents", "createdAt"
       FROM "Order" o
       WHERE o."createdAt" >= ${currentStart}::timestamp AND o."createdAt" < ${currentEnd}::timestamp
+        AND ${notQa}
       ORDER BY o."createdAt" DESC
       LIMIT 8
     `,

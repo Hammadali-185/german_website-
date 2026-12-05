@@ -10,10 +10,12 @@ import { AdminPlaceholder } from "./AdminPlaceholder";
 import { CatalogDesk } from "./CatalogDesk";
 import { ContactDesk } from "./ContactDesk";
 import { CouponDesk } from "./CouponDesk";
+import { DiscountDesk } from "./DiscountDesk";
 import { CustomerDesk } from "./CustomerDesk";
 import { DashboardHome } from "./DashboardHome";
 import { AreasPanel, HoursPanel, SettingsPanel } from "./ExistingPanels";
 import { OffersDesk } from "./OffersDesk";
+import { InvoiceDesk } from "./InvoiceDesk";
 import { OrderDesk } from "./OrderDesk";
 import { ReportsDesk } from "./ReportsDesk";
 import { StatusDesk } from "./StatusDesk";
@@ -64,6 +66,15 @@ export function AdminDashboard() {
   const reconcileAt = useRef(0);
 
   const activeItem = useMemo(() => findAdminNavItem(section), [section]);
+
+  useEffect(() => {
+    function onNav(event: Event) {
+      const detail = (event as CustomEvent<{ section?: AdminSection }>).detail;
+      if (detail?.section) setSection(detail.section);
+    }
+    window.addEventListener("pb-admin-nav", onNav);
+    return () => window.removeEventListener("pb-admin-nav", onNav);
+  }, []);
 
   useEffect(() => {
     setSound(window.localStorage.getItem("pb-order-sound") === "1");
@@ -300,6 +311,7 @@ export function AdminDashboard() {
           {error ? <p className="mb-4 rounded-2xl border border-brand/20 bg-white p-4 text-sm text-brand">{error}</p> : null}
           {section === "dashboard" ? <DashboardHome refreshKey={refreshKey} live={live} /> : null}
           {section === "sales-orders" ? <OrderDesk mode="orders" refreshKey={refreshKey} freshIds={freshIds} /> : null}
+          {section === "invoices" ? <InvoiceDesk /> : null}
           {section === "sales-deliveries" ? <OrderDesk mode="deliveries" refreshKey={refreshKey} freshIds={freshIds} /> : null}
           {section === "catalog-products" ? <CatalogDesk initialTab="products" showTabs={false} /> : null}
           {section === "catalog-categories" ? <CatalogDesk initialTab="categories" showTabs={false} /> : null}
@@ -308,6 +320,7 @@ export function AdminDashboard() {
           {section === "customers" ? <CustomerDesk refreshKey={refreshKey} /> : null}
           {section === "reports" ? <ReportsDesk refreshKey={refreshKey} /> : null}
           {section === "coupons" ? <CouponDesk refreshKey={refreshKey} /> : null}
+          {section === "discounts" ? <DiscountDesk /> : null}
           {section === "offers" ? <OffersDesk refreshKey={refreshKey} /> : null}
           {section === "extensions-modules" ? <StatusDesk mode="extensions" /> : null}
           {section === "extensions-payments" ? <StatusDesk mode="connections" /> : null}

@@ -21,7 +21,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <>
       {children}
       {message ? (
-        <div role="status" className="fixed bottom-5 left-1/2 z-[70] max-w-sm -translate-x-1/2 bg-ink px-4 py-3 text-sm text-cream shadow-card">
+        <div
+          role="status"
+          className="fixed left-1/2 top-[max(1rem,env(safe-area-inset-top))] z-[80] max-w-sm -translate-x-1/2 bg-ink px-4 py-3 text-sm text-cream shadow-card"
+        >
           {message}
         </div>
       ) : null}

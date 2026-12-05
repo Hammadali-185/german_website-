@@ -1,17 +1,64 @@
 "use client";
 
 import { CartCatalogSync } from "@/components/cart/CartCatalogSync";
+import { PriceTag } from "@/components/products/PriceTag";
+import { api } from "@/lib/api";
 import { formatEuro } from "@/lib/format";
-import { priceCartLine, useCart } from "@/store/cart";
+import { priceCartLine, useCart, type CartLine } from "@/store/cart";
+import type { Product } from "@/types/catalog";
+import { priceLine } from "@pizzablitz/shared";
 import { Minus, Plus, ShoppingBag, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+
+function originalLineTotal(line: CartLine) {
+  return priceLine({
+    basePriceCents: line.originalBasePriceCents ?? line.basePriceCents,
+    choices: line.choices,
+    extras: line.extras,
+    includedExtraCount: line.includedExtraCount,
+    quantity: line.quantity,
+  }).lineTotalCents;
+}
 
 export function CartPanel({ onClose }: { onClose?: () => void }) {
   const lines = useCart((state) => state.lines);
   const setQuantity = useCart((state) => state.setQuantity);
   const remove = useCart((state) => state.remove);
   const subtotal = lines.reduce((sum, line) => sum + priceCartLine(line).lineTotalCents, 0);
+  const originalSubtotal = lines.reduce((sum, line) => sum + originalLineTotal(line), 0);
+  const savings = originalSubtotal - subtotal;
+  const [priceNote, setPriceNote] = useState("");
+  const replaceLines = useCart((state) => state.replaceLines);
+
+  useEffect(() => {
+    if (!lines.length) return;
+    let cancelled = false;
+    api<Product[]>("/api/products?full=true")
+      .then((products) => {
+        if (cancelled) return;
+        let changed = false;
+        const next = lines.map((line) => {
+          const variant = products.find((product) => product.id === line.productId)?.variants.find((entry) => entry.id === line.variantId);
+          if (!variant) return line;
+          const original = variant.originalPriceCents ?? variant.priceCents;
+          const percent = variant.discountPercent ?? 0;
+          if (line.basePriceCents === variant.priceCents && (line.originalBasePriceCents ?? line.basePriceCents) === original && (line.discountPercent ?? 0) === percent) {
+            return line;
+          }
+          changed = true;
+          return { ...line, basePriceCents: variant.priceCents, originalBasePriceCents: original, discountPercent: percent };
+        });
+        if (changed) {
+          replaceLines(next);
+          setPriceNote("Die Preise wurden mit den aktuellen Rabatten abgeglichen.");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [lines, replaceLines]);
   const orderingEnabled = lines.every(
     (line) => line.orderingEnabled && !line.productId.startsWith("file-") && !line.variantId.startsWith("file-"),
   );
@@ -66,7 +113,10 @@ export function CartPanel({ onClose }: { onClose?: () => void }) {
                       <Plus className="h-3 w-3" />
                     </button>
                   </div>
-                  <p className="font-medium">{formatEuro(priced.lineTotalCents)}</p>
+                  <div className="text-right">
+                    <PriceTag cents={priced.lineTotalCents} originalCents={originalLineTotal(line)} percent={line.discountPercent} />
+                    {line.discountPercent ? <p className="text-xs text-mute">{formatEuro(line.basePriceCents)} / Stück</p> : null}
+                  </div>
                 </div>
               </article>
             );
@@ -74,6 +124,8 @@ export function CartPanel({ onClose }: { onClose?: () => void }) {
         )}
       </div>
       <div className="border-t border-ink/10 px-5 py-4" style={onClose ? { paddingBottom: "max(1rem, env(safe-area-inset-bottom))" } : undefined}>
+        {savings > 0 ? <p className="mb-2 text-sm text-brand">Ersparnis {formatEuro(savings)}</p> : null}
+        {priceNote ? <p className="mb-2 text-sm text-mute">{priceNote}</p> : null}
         <div className="mb-4 flex items-center justify-between">
           <span className="text-sm text-mute">Zwischensumme</span>
           <span className="font-display text-2xl">{formatEuro(subtotal)}</span>

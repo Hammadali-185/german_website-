@@ -244,8 +244,9 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
 
   if (method === "POST" && path[0] === "orders" && path[1] === "track" && path[3] === "paypal-reference" && path.length === 4) {
     await consumeRateLimit({ key: clientKey(req, "order"), limit: 30, windowMs: 15 * 60 * 1000 });
-    z.object({ transactionId: z.string().min(1).max(80) }).parse(await req.json());
-    throw new HttpError(503, "PayPal ist derzeit nicht verfügbar. Bitte wählen Sie Barzahlung.", "PAYMENT_NOT_CONFIGURED");
+    const body = z.object({ transactionId: z.string().min(1).max(80) }).parse(await req.json());
+    const { submitPaypalTransactionId } = await import("@/server/services/payments/paypal-manual.service");
+    return json(await submitPaypalTransactionId({ trackingToken: path[2]!, transactionId: body.transactionId }));
   }
 
   if (method === "GET" && path[0] === "orders" && path.length === 2 && path[1] !== "quote" && path[1] !== "my-orders") {
@@ -296,6 +297,12 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
     });
     if (result.headers?.["content-type"]?.includes("text/csv")) {
       return new NextResponse(String(result.body), {
+        status: result.status ?? 200,
+        headers: result.headers,
+      });
+    }
+    if (result.headers?.["content-type"]?.includes("application/pdf") && typeof result.body === "string") {
+      return new NextResponse(Buffer.from(result.body, "base64"), {
         status: result.status ?? 200,
         headers: result.headers,
       });

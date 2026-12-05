@@ -1,6 +1,7 @@
 "use client";
 
 import { formatEuro } from "@/lib/format";
+import { PriceTag } from "@/components/products/PriceTag";
 import { toast } from "@/components/layout/Providers";
 import { useCart } from "@/store/cart";
 import type { ExtraOption, Product, Variant } from "@/types/catalog";
@@ -18,12 +19,29 @@ function isPremiumExtra(extra: ExtraOption) {
   return !extraCountsTowardIncluded(extra.name);
 }
 
+function defaultChoicesForVariant(next: Variant | undefined): Record<string, string> {
+  if (!next) return {};
+  const defaults: Record<string, string> = {};
+  for (const group of next.choiceGroups) {
+    const first = group.options[0]?.id;
+    if (!first) continue;
+    // Pre-select so "In den Warenkorb" is not a silent no-op on required radios.
+    if (group.selectionType === "SELECT" || group.required) {
+      defaults[group.id] = first;
+    }
+  }
+  return defaults;
+}
+
 export function ProductDialog({ product, onClose }: { product: Product; onClose: () => void }) {
   const add = useCart((state) => state.add);
   const [variantId, setVariantId] = useState(product.variants[0]?.id ?? "");
-  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [choices, setChoices] = useState<Record<string, string>>(() =>
+    defaultChoicesForVariant(product.variants[0]),
+  );
   const [extras, setExtras] = useState<string[]>([]);
   const [quantity, setQuantity] = useState(1);
+  const [formError, setFormError] = useState<string | null>(null);
   const variant = product.variants.find((entry) => entry.id === variantId) ?? product.variants[0];
   const enhanceOffer = product.isOffer && product.sku !== ANGEBOT_3_SKU;
 
@@ -73,6 +91,13 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
     includedExtraCount: variant.includedExtraCount,
     quantity,
   });
+  const originalPriced = priceLine({
+    basePriceCents: variant.originalPriceCents ?? variant.priceCents,
+    choices: selectedChoices,
+    extras: pricedExtras,
+    includedExtraCount: variant.includedExtraCount,
+    quantity,
+  });
   const missing = variant.choiceGroups.filter((group) => group.required && !selectedChoices.some((choice) => choice.groupId === group.id));
   const sideGroups = enhanceOffer ? variant.choiceGroups.filter((group) => isSideChoiceGroup(group.name)) : [];
   const selectedToppingIds = extras.filter((id) => toppingExtras.some((extra) => extra.id === id));
@@ -90,7 +115,8 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
   function changeVariant(next: Variant) {
     setVariantId(next.id);
     setExtras([]);
-    setChoices({});
+    setChoices(defaultChoicesForVariant(next));
+    setFormError(null);
   }
 
   function toggleExtra(id: string) {
@@ -99,9 +125,14 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
 
   function submit() {
     if (missing.length) {
-      toast(`Bitte ${missing[0].name} auswählen.`);
+      const message = `Bitte ${missing[0].name} auswählen.`;
+      setFormError(message);
+      toast(message);
+      const target = document.getElementById(`choice-group-${missing[0].id}`);
+      target?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
+    setFormError(null);
     add({
       productId: product.id,
       variantId: variant.id,
@@ -110,6 +141,8 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
       variantLabel: variant.detail ? `${variant.label} ${variant.detail}` : variant.label,
       quantity,
       basePriceCents: variant.priceCents,
+      originalBasePriceCents: variant.originalPriceCents ?? variant.priceCents,
+      discountPercent: variant.discountPercent ?? 0,
       includedExtraCount: variant.includedExtraCount,
       choices: selectedChoices.map(({ id, group, label, priceCents }) => ({ id, group, label, priceCents })),
       extras: selectedExtras.map((extra) => ({
@@ -161,7 +194,7 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
                 >
                   <span className="block text-sm font-medium">{entry.label}</span>
                   <span className="block text-xs text-mute">{entry.detail}</span>
-                  <span className="mt-1 block text-sm">{formatEuro(entry.priceCents)}</span>
+                  <PriceTag cents={entry.priceCents} originalCents={entry.originalPriceCents} percent={entry.discountPercent} className="mt-1 text-sm" />
                 </button>
               ))}
             </div>
@@ -170,7 +203,7 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
           {variant.choiceGroups
             .filter((group) => !(enhanceOffer && isSideChoiceGroup(group.name)))
             .map((group) => (
-              <fieldset key={group.id} className="mt-5">
+              <fieldset key={group.id} id={`choice-group-${group.id}`} className="mt-5">
                 <legend className="text-sm font-semibold">{group.name}</legend>
                 {group.selectionType === "SELECT" ? (
                   <select
@@ -235,7 +268,7 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
                   <p className="mt-1 text-xs text-mute">Wird einzeln ausgewiesen und zählt nicht zu den gratis Auflagen.</p>
                   <div className="mt-3 grid gap-3">
                     {sideGroups.map((group) => (
-                      <fieldset key={group.id} className="grid gap-2">
+                      <fieldset key={group.id} id={`choice-group-${group.id}`} className="grid gap-2">
                         <legend className="text-[11px] font-semibold uppercase tracking-[0.12em] text-mute">{group.name}</legend>
                         {group.options.map((option) => {
                           const active = (choices[group.id] ?? "") === option.id;
@@ -313,26 +346,38 @@ export function ProductDialog({ product, onClose }: { product: Product; onClose:
           ) : null}
         </div>
         <div
-          className="flex flex-col gap-3 border-t border-ink/10 bg-cream px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-7"
+          className="flex flex-col gap-3 border-t border-ink/10 bg-cream px-4 py-3 sm:px-7"
           style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
         >
-          <div className="flex items-center self-start border border-ink/15">
-            <button type="button" className="h-11 w-11" onClick={() => setQuantity((value) => Math.max(1, value - 1))} aria-label="Menge verringern">
-              −
-            </button>
-            <span className="w-8 text-center">{quantity}</span>
-            <button type="button" className="h-11 w-11" onClick={() => setQuantity((value) => value + 1)} aria-label="Menge erhöhen">
-              +
+          {formError ? (
+            <p role="alert" className="rounded-xl border border-brand/30 bg-brand/10 px-3 py-2 text-sm text-brand">
+              {formError}
+            </p>
+          ) : null}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center self-start border border-ink/15">
+              <button type="button" className="h-11 w-11" onClick={() => setQuantity((value) => Math.max(1, value - 1))} aria-label="Menge verringern">
+                −
+              </button>
+              <span className="w-8 text-center">{quantity}</span>
+              <button type="button" className="h-11 w-11" onClick={() => setQuantity((value) => value + 1)} aria-label="Menge erhöhen">
+                +
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={submit}
+              disabled={!product.available}
+              className="min-h-12 w-full rounded-full bg-brand px-5 text-sm font-semibold text-white hover:bg-brand-deep disabled:opacity-40 sm:w-auto"
+            >
+              {product.available ? (
+                <span className="inline-flex items-center gap-2">
+                  In den Warenkorb ·
+                  <PriceTag cents={priced.lineTotalCents} originalCents={originalPriced.lineTotalCents} percent={variant.discountPercent} className="text-white [&_del]:text-white/70" />
+                </span>
+              ) : "Nicht verfügbar"}
             </button>
           </div>
-          <button
-            type="button"
-            onClick={submit}
-            disabled={!product.available}
-            className="min-h-12 w-full rounded-full bg-brand px-5 text-sm font-semibold text-white hover:bg-brand-deep disabled:opacity-40 sm:w-auto"
-          >
-            {product.available ? `In den Warenkorb · ${formatEuro(priced.lineTotalCents)}` : "Nicht verfügbar"}
-          </button>
         </div>
       </div>
     </div>

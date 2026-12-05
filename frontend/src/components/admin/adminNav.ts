@@ -16,8 +16,10 @@ import {
   Layers,
   LayoutDashboard,
   MapPinned,
+  Percent,
   Package,
   Puzzle,
+  Receipt,
   RotateCcw,
   Settings,
   ShieldAlert,
@@ -43,10 +45,12 @@ export type AdminSection =
   | "sales-orders"
   | "sales-deliveries"
   | "sales-returns"
+  | "invoices"
   | "customers"
   | "customer-groups"
   | "customer-ip"
   | "coupons"
+  | "discounts"
   | "offers"
   | "gift-cards"
   | "extensions-modules"
@@ -96,6 +100,7 @@ export const adminNavGroups: AdminNavGroup[] = [
     label: "Verkäufe",
     items: [
       { id: "sales-orders", label: "Aufträge", icon: ShoppingBag, ready: true },
+      { id: "invoices", label: "Rechnungen", icon: Receipt, ready: true },
       { id: "sales-deliveries", label: "Lieferungen", icon: Truck, ready: true },
       { id: "sales-returns", label: "Retouren", icon: RotateCcw, ready: false },
     ],
@@ -112,6 +117,7 @@ export const adminNavGroups: AdminNavGroup[] = [
     label: "Marketing",
     items: [
       { id: "coupons", label: "Aktionsgutscheine", icon: Ticket, ready: true },
+      { id: "discounts", label: "Rabatte", icon: Percent, ready: true },
       { id: "offers", label: "Angebote", icon: BadgePercent, ready: true },
       { id: "gift-cards", label: "Geschenkgutscheine", icon: Gift, ready: false },
     ],

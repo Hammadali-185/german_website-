@@ -1,5 +1,5 @@
 import { loadSite } from "@/lib/catalog";
-import { formatEuro } from "@/lib/format";
+import { PriceTag } from "@/components/products/PriceTag";
 import Link from "next/link";
 
 export const metadata = { title: "Angebote" };
@@ -19,7 +19,7 @@ export default async function OffersPage() {
               <p className="text-[11px] text-mute">Nr. {offer.sku}</p>
               <h2 className="mt-0.5 font-display text-2xl leading-tight">{offer.name}</h2>
               <p className="mt-2 line-clamp-3 text-sm text-mute">{offer.description}</p>
-              <p className="mt-3 font-display text-2xl">{formatEuro(offer.fromPriceCents)}</p>
+              <PriceTag cents={offer.fromPriceCents} originalCents={offer.originalFromPriceCents} percent={offer.discountPercent} className="mt-3 font-display text-2xl" />
               <Link href="/menu/angebot" className="mt-3 inline-flex min-h-10 items-center rounded-full bg-brand px-4 text-sm font-semibold text-white">
                 Zusammenstellen
               </Link>
