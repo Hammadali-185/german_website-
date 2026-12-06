@@ -111,7 +111,7 @@ const orderForInvoice = {
   payment: true,
 } satisfies Prisma.OrderInclude;
 
-export async function issueInvoiceForOrder(orderId: string) {
+export async function issueInvoiceForOrder(orderId: string, options?: { allowPending?: boolean }) {
   await ensureInvoiceStorage();
   const existing = await prisma.invoice.findUnique({
     where: { orderId_kind: { orderId, kind: "INVOICE" } },
@@ -123,7 +123,8 @@ export async function issueInvoiceForOrder(orderId: string) {
     const created = await prisma.$transaction(async (tx) => {
       const order = await tx.order.findUnique({ where: { id: orderId }, include: orderForInvoice });
       if (!order) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
-      if (!BILLABLE_STATUSES.includes(order.status as (typeof BILLABLE_STATUSES)[number])) {
+      const allowed: readonly string[] = options?.allowPending ? ["PENDING", ...BILLABLE_STATUSES] : BILLABLE_STATUSES;
+      if (!allowed.includes(order.status)) {
         throw new HttpError(409, "Für diese Bestellung kann noch keine Rechnung ausgestellt werden.", "INVOICE_STAGE");
       }
       if (!order.payment) throw new HttpError(409, "Der Bestellung fehlt eine Zahlung.", "PAYMENT");

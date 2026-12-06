@@ -22,6 +22,17 @@ import {
 } from "@/server/services/admin/catalog.service";
 import { customerOrders, listCustomers } from "@/server/services/admin/customers.service";
 import { renderInvoicePdf } from "@/server/services/invoices/invoice-pdf";
+import {
+  createPrintAgent,
+  latestPrintByInvoice,
+  printingOverview,
+  queueTestPage,
+  reprintInvoice,
+  retryPrintJob,
+  revokePrintAgent,
+  rotatePrintAgent,
+  updatePrintSettings,
+} from "@/server/services/printing/print.service";
 import { applyDiscount, discountOverview, previewDiscount } from "@/server/services/discounts/discount.service";
 import {
   getInvoice,
@@ -555,6 +566,41 @@ export async function handleAdminRequest(input: {
     }
   }
 
+  if (path[0] === "printing") {
+    if (method === "GET" && path.length === 1) return { body: await printingOverview() };
+    if (method === "PATCH" && join === "printing/settings") {
+      const parsed = z
+        .object({
+          autoPrint: z.boolean().optional(),
+          defaultPrinterId: z.string().nullable().optional(),
+        })
+        .parse(body);
+      return { body: await updatePrintSettings(parsed) };
+    }
+    if (method === "POST" && join === "printing/agents") {
+      const parsed = z.object({ name: z.string().trim().min(1).max(80) }).parse(body);
+      return { status: 201, body: await createPrintAgent(parsed.name) };
+    }
+    if (method === "POST" && path.length === 4 && path[1] === "agents" && path[3] === "rotate") {
+      return { body: await rotatePrintAgent(path[2]!) };
+    }
+    if (method === "POST" && path.length === 4 && path[1] === "agents" && path[3] === "revoke") {
+      return { body: await revokePrintAgent(path[2]!) };
+    }
+    if (method === "POST" && join === "printing/test") {
+      const parsed = z.object({ printerId: z.string().min(1) }).parse(body);
+      return { status: 201, body: await queueTestPage(parsed.printerId) };
+    }
+    if (method === "POST" && join === "printing/reprint") {
+      const parsed = z.object({ invoiceId: z.string().min(1) }).parse(body);
+      return { status: 201, body: await reprintInvoice(parsed.invoiceId) };
+    }
+    if (method === "POST" && path.length === 4 && path[1] === "jobs" && path[3] === "retry") {
+      return { body: await retryPrintJob(path[2]!) };
+    }
+    throw new HttpError(404, "API-Route nicht gefunden.", "NOT_FOUND");
+  }
+
   if (path[0] === "invoices") {
     if (method === "GET" && path.length === 1) {
       const parsed = z
@@ -571,7 +617,9 @@ export async function handleAdminRequest(input: {
           pageSize: z.coerce.number().int().min(1).max(50).default(20),
         })
         .parse(q);
-      return { body: await listInvoices(parsed) };
+      const listed = await listInvoices(parsed);
+      const printStatus = await latestPrintByInvoice(listed.items.map((invoice) => invoice.id));
+      return { body: { ...listed, items: listed.items.map((invoice) => ({ ...invoice, printStatus: printStatus[invoice.id] ?? null })) } };
     }
     if (method === "GET" && join === "invoices/settings") return { body: await getInvoiceSettings() };
     if (method === "PATCH" && join === "invoices/settings") {

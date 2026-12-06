@@ -21,7 +21,9 @@ import { promisedAtFor } from "./promise.js";
 import { quoteCoupon, reserveCoupon } from "../admin/coupons.service.js";
 import { assertPaymentReady } from "../payments/payments.service.js";
 import { cartItemSchema, orderSchema, quoteSchema } from "./orders.schema.js";
-import { isQaIdempotencyKey, isQaNotes, QA_NOTES_PREFIX } from "./qa-order.js";
+import { isQaIdempotencyKey, isQaNotes, isQaOrder, QA_NOTES_PREFIX } from "./qa-order.js";
+import { cancelPendingPrints, processCheckoutPrint, queueCheckoutIntent } from "../printing/print.service.js";
+import { ensurePrintStorage } from "../printing/print-schema.js";
 import { ensureDiscountStorage } from "../discounts/discount-schema.js";
 
 type CartItem = z.infer<typeof cartItemSchema>;
@@ -191,6 +193,15 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
       })
     : null;
   const trackingToken = newToken();
+  let queuePrint = !qaOrder;
+  if (queuePrint) {
+    try {
+      await ensurePrintStorage();
+    } catch (error) {
+      queuePrint = false;
+      console.warn("[print] storage unavailable", error instanceof Error ? error.message : "failed");
+    }
+  }
 
   try {
     const order = await prisma.$transaction(async (tx) => {
@@ -328,10 +339,18 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
           payload: JSON.parse(JSON.stringify({ eventId: randomUUID(), order: presentOrder(created), qa: qaOrder })),
         },
       });
+      if (queuePrint) await queueCheckoutIntent(tx, created.id);
       return created;
     });
 
     const duplicate = Boolean(input.idempotencyKey && order.trackingTokenHash !== hashToken(trackingToken));
+    if (!isQaOrder(order)) {
+      try {
+        await processCheckoutPrint(order.id);
+      } catch (error) {
+        console.warn("[print] checkout", error instanceof Error ? error.message : "failed");
+      }
+    }
     // Still publish so admin polling sees QA orders; kitchen SMS/email is not used.
     if (!duplicate) schedulePublish();
     return { ...presentOrder(order), trackingToken: duplicate ? undefined : trackingToken, qa: qaOrder };
@@ -341,7 +360,16 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
         where: { idempotencyKey: input.idempotencyKey },
         include: orderInclude,
       });
-      if (existing) return { ...presentOrder(existing), trackingToken: undefined };
+      if (existing) {
+        if (!isQaOrder(existing)) {
+          try {
+            await processCheckoutPrint(existing.id);
+          } catch (printError) {
+            console.warn("[print] checkout", printError instanceof Error ? printError.message : "failed");
+          }
+        }
+        return { ...presentOrder(existing), trackingToken: undefined };
+      }
     }
     throw error;
   }
@@ -450,7 +478,10 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
 
 async function settleInvoice(orderId: string, status: OrderStatus) {
   const { creditInvoiceForOrder, issueInvoiceForOrder, syncInvoicePayment } = await import("../invoices/invoice.service.js");
-  if (status === "CANCELLED" || status === "REJECTED") await creditInvoiceForOrder(orderId);
+  if (status === "CANCELLED" || status === "REJECTED") {
+    await creditInvoiceForOrder(orderId);
+    await cancelPendingPrints(orderId).catch(() => undefined);
+  }
   else if ((["ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "COMPLETED"] as OrderStatus[]).includes(status)) {
     await issueInvoiceForOrder(orderId);
   }

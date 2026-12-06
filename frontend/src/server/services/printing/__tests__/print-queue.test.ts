@@ -1,0 +1,214 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadBackendEnv } from "../../../__tests__/load-backend-env";
+
+loadBackendEnv();
+
+const { prisma } = await import("@/server/db/prisma");
+const { renderInvoicePdf } = await import("../../invoices/invoice-pdf");
+const {
+  authenticatePrintAgent,
+  claimNextJob,
+  createPrintAgent,
+  invoiceForPrintClaim,
+  jobDocument,
+  processCheckoutPrint,
+  queueTestPage,
+  recordPrinters,
+  recoverAbandonedJobs,
+  reportJob,
+  revokePrintAgent,
+  rotatePrintAgent,
+  updatePrintSettings,
+} = await import("../print.service");
+
+const orderIds: string[] = [];
+const agentIds: string[] = [];
+let previousAuto = false;
+let previousPrinter: string | null = null;
+
+const sample = {
+  number: "RE-2026-0001",
+  kind: "INVOICE" as const,
+  status: "ISSUED" as const,
+  orderPublicNumber: 20,
+  issuedAt: new Date("2026-12-06T12:00:00Z"),
+  customerName: "Jörg Maß",
+  customerEmail: "joerg@example.com",
+  paymentMethod: "CASH",
+  paymentStatus: "UNPAID",
+  taxNote: "Eine Umsatzsteuer-Aufschlüsselung ist nicht hinterlegt.",
+  businessJson: { tradeName: "Pizza Blitz", street: "Kuhngasse 1", postalCode: "76684", city: "Östringen", paymentTerms: "Zahlbar bei Übergabe." },
+  customerJson: { street: "Hauptstraße 2", postalCode: "76684", city: "Östringen", fulfillment: "DELIVERY", phone: "07253 26560" },
+  totalsJson: {
+    originalSubtotalCents: 2000,
+    productDiscountCents: 300,
+    subtotalCents: 1700,
+    discountCents: 0,
+    deliveryFeeCents: 250,
+    totalCents: 1950,
+    amountPaidCents: 0,
+    balanceCents: 1950,
+  },
+  paymentJson: {},
+  items: [
+    {
+      position: 1,
+      description: "Pizza Käse\n32 cm\nExtra Käse\n15 % Rabatt, statt 20,00 €",
+      quantity: 2,
+      unitPriceCents: 1700,
+      lineTotalCents: 3400,
+    },
+  ],
+};
+
+async function makeOrder(notes: string) {
+  const order = await prisma.order.create({
+    data: {
+      status: "PENDING",
+      fulfillment: "DELIVERY",
+      customerFirstName: "Jörg",
+      customerLastName: "Maß",
+      customerEmail: "print-qa@example.com",
+      customerPhone: "0000",
+      notes,
+      idempotencyKey: `print-test-${crypto.randomUUID()}`,
+      street: "Hauptstraße 2",
+      postalCode: "76684",
+      city: "Östringen",
+      subtotalCents: 1700,
+      productDiscountCents: 300,
+      deliveryFeeCents: 250,
+      totalCents: 1950,
+      minimumOrderCents: 0,
+      items: {
+        create: {
+          sku: "QA",
+          productName: "Pizza Käse",
+          variantLabel: "32 cm",
+          variantDetail: "",
+          unitPriceCents: 1700,
+          originalUnitPriceCents: 2000,
+          discountPercent: 15,
+          productDiscountCents: 300,
+          quantity: 1,
+          lineTotalCents: 1700,
+          customizationJson: { extras: [{ name: "Extra Käse", priceCents: 100 }] },
+        },
+      },
+      payment: { create: { method: "CASH", status: "UNPAID" } },
+    },
+  });
+  orderIds.push(order.id);
+  await prisma.printIntent.create({ data: { orderId: order.id, dedupeKey: "AUTO" } });
+  return order;
+}
+
+describe("automatic invoice print queue", () => {
+  beforeAll(async () => {
+    const settings = await prisma.printSettings.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } });
+    previousAuto = settings.autoPrint;
+    previousPrinter = settings.defaultPrinterId;
+    await updatePrintSettings({ autoPrint: true, defaultPrinterId: null });
+  });
+
+  afterAll(async () => {
+    await prisma.printJob.deleteMany({ where: { OR: [{ orderId: { in: orderIds } }, { invoiceId: null, dedupeKey: { startsWith: "TEST:" } }] } });
+    await prisma.invoiceEvent.deleteMany({ where: { invoice: { orderId: { in: orderIds } } } });
+    await prisma.invoiceItem.deleteMany({ where: { invoice: { orderId: { in: orderIds } } } });
+    await prisma.invoice.deleteMany({ where: { orderId: { in: orderIds } } });
+    await prisma.printIntent.deleteMany({ where: { orderId: { in: orderIds } } });
+    await prisma.order.deleteMany({ where: { id: { in: orderIds } } });
+    if (agentIds.length) await prisma.printAgent.deleteMany({ where: { id: { in: agentIds } } });
+    await prisma.printSettings.update({ where: { id: "default" }, data: { autoPrint: previousAuto, defaultPrinterId: previousPrinter } }).catch(() => undefined);
+    await prisma.$disconnect();
+  });
+
+  it("keeps the existing A4 PDF generator unchanged", async () => {
+    const a4 = await renderInvoicePdf(sample);
+    expect(a4.subarray(0, 4).toString()).toBe("%PDF");
+  });
+
+  it("queues one automatic job after the order exists and does not duplicate it", async () => {
+    const order = await makeOrder("print queue");
+    const started = performance.now();
+    const first = await processCheckoutPrint(order.id);
+    const elapsed = performance.now() - started;
+    expect(elapsed).toBeLessThan(5000);
+    expect(first).toMatchObject({ invoiceId: expect.any(String) });
+    const again = await processCheckoutPrint(order.id);
+    expect(again).toMatchObject({ skipped: "done" });
+    const jobs = await prisma.printJob.findMany({ where: { orderId: order.id, dedupeKey: "AUTO" } });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.status).toBe("PENDING");
+    const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId: order.id } });
+    expect(invoice.number).toMatch(/^RE-/);
+    console.log("PRINT_QUEUE_MS", JSON.stringify({ invoiceAndJob: Math.round(elapsed) }));
+  });
+
+  it("leaves the order invoice queued when no printer is selected", async () => {
+    const order = await makeOrder("offline printer");
+    await processCheckoutPrint(order.id);
+    const waiting = await claimNextJob("missing-agent");
+    expect(waiting.waiting).toBe("NO_PRINTER");
+    const job = await prisma.printJob.findFirstOrThrow({ where: { orderId: order.id, dedupeKey: "AUTO" } });
+    expect(job.status).toBe("PENDING");
+  });
+
+  it("rejects unknown and revoked agents, then accepts a rotated token", async () => {
+    await expect(authenticatePrintAgent("pbpa_not-a-real-token")).rejects.toMatchObject({ status: 401 });
+    const created = await createPrintAgent("QA Kasse");
+    agentIds.push(created.agent.id);
+    const agent = await authenticatePrintAgent(created.token);
+    expect(agent.id).toBe(created.agent.id);
+    await revokePrintAgent(created.agent.id);
+    await expect(authenticatePrintAgent(created.token)).rejects.toMatchObject({ status: 401 });
+    const rotated = await rotatePrintAgent(created.agent.id);
+    await expect(authenticatePrintAgent(created.token)).rejects.toMatchObject({ status: 401 });
+    await expect(authenticatePrintAgent(rotated.token)).resolves.toMatchObject({ id: created.agent.id });
+  });
+
+  it("claims distinct jobs, records submission separately from spooler completion, and retries failures", async () => {
+    const created = await createPrintAgent("QA Drucker");
+    agentIds.push(created.agent.id);
+    await recordPrinters(created.agent.id, [{ name: "QA Laser", online: true }]);
+    const printer = await prisma.printDevice.findFirstOrThrow({ where: { agentId: created.agent.id, windowsName: "QA Laser" } });
+    await updatePrintSettings({ autoPrint: true, defaultPrinterId: printer.id });
+    const orders = await Promise.all([makeOrder("burst-a"), makeOrder("burst-b"), makeOrder("burst-c")]);
+    await Promise.all(orders.map((order) => processCheckoutPrint(order.id)));
+    await prisma.printJob.updateMany({
+      where: { status: "PENDING", NOT: { orderId: { in: orders.map((order) => order.id) } } },
+      data: { status: "FAILED", lastError: "Testisolation." },
+    });
+    const claimed = await Promise.all([claimNextJob(created.agent.id), claimNextJob(created.agent.id), claimNextJob(created.agent.id)]);
+    const ids = claimed.map((entry) => entry.job?.id);
+    expect(new Set(ids).size).toBe(3);
+    expect(claimed.every((entry) => entry.job?.paper === "A4")).toBe(true);
+    const first = claimed[0]!.job!;
+    const file = await jobDocument(created.agent.id, first.id, first.claimToken);
+    expect(file.pagePath).toContain(`/agent-invoice/${first.id}`);
+    const sheet = await invoiceForPrintClaim(first.id, first.claimToken);
+    expect(sheet?.customerName).toBe("Jörg Maß");
+    expect(sheet?.items[0]?.description).toContain("Pizza Käse");
+    await expect(jobDocument("someone-else", first.id, first.claimToken)).rejects.toMatchObject({ status: 404 });
+    const submitted = await reportJob(created.agent.id, first.id, { claimToken: first.claimToken, outcome: "SUBMITTED" });
+    expect(submitted.status).toBe("SUBMITTED");
+    expect(submitted.printedAt).toBeNull();
+    const printed = await reportJob(created.agent.id, first.id, { claimToken: first.claimToken, outcome: "SPOOLER_COMPLETED" });
+    expect(printed.status).toBe("PRINTED");
+    const failed = claimed[1]!.job!;
+    const retried = await reportJob(created.agent.id, failed.id, { claimToken: failed.claimToken, outcome: "FAILED", error: "Papierfach offen" });
+    expect(retried.status).toBe("PENDING");
+    expect(retried.lastError).toContain("Papierfach");
+    const stuck = claimed[2]!.job!;
+    await prisma.printJob.update({
+      where: { id: stuck.id },
+      data: { status: "PROCESSING", attempts: 5, maxAttempts: 5, processingStartedAt: new Date(Date.now() - 10 * 60_000) },
+    });
+    await recoverAbandonedJobs();
+    const recovered = await prisma.printJob.findUniqueOrThrow({ where: { id: stuck.id } });
+    expect(recovered.status).toBe("FAILED");
+    const test = await queueTestPage(printer.id);
+    expect(test.invoiceId).toBeNull();
+    expect(test.status).toBe("PENDING");
+  });
+});

@@ -2,11 +2,13 @@
 
 import { api } from "@/lib/api";
 import { formatEuro, formatGermanDate } from "@/lib/format";
+import { startPolling } from "@/lib/order-sync-client";
 import { orderCode } from "@pizzablitz/shared";
 import { useEffect, useState } from "react";
 import { InvoiceDocument, type InvoiceView } from "./InvoiceDocument";
 
-type ListResponse = { items: InvoiceView[]; total: number; page: number; pageSize: number };
+type ListedInvoice = InvoiceView & { printStatus?: { status: string; statusLabel: string; lastError: string | null } | null };
+type ListResponse = { items: ListedInvoice[]; total: number; page: number; pageSize: number };
 type Settings = {
   legalName: string; tradeName: string; street: string; postalCode: string; city: string; country: string;
   phone: string; email: string; vatId: string; taxNumber: string; logoUrl: string; prefix: string;
@@ -48,6 +50,8 @@ export function InvoiceDesk() {
       .catch((caught) => { if (!cancelled) setError(caught instanceof Error ? caught.message : "Rechnungen konnten nicht geladen werden."); });
     return () => { cancelled = true; };
   }, [q, paymentStatus, paymentMethod, invoiceStatus, from, to, sort, page, tick]);
+
+  useEffect(() => startPolling({ intervalMs: 20000, hiddenIntervalMs: 20000, onTick: async () => setTick((value) => value + 1) }), []);
 
   useEffect(() => {
     if (!showSettings || settings) return;
@@ -177,6 +181,7 @@ export function InvoiceDesk() {
               <th>Datum</th>
               <th>Zahlung</th>
               <th>Status</th>
+              <th>Druck</th>
               <th>Betrag</th>
               <th></th>
             </tr>
@@ -190,15 +195,17 @@ export function InvoiceDesk() {
                 <td>{formatGermanDate(invoice.issuedAt)}</td>
                 <td>{methodLabel[invoice.paymentMethod] ?? invoice.paymentMethod}<br />{paymentLabel[invoice.paymentStatus] ?? invoice.paymentStatus}</td>
                 <td>{invoice.kind === "CREDIT_NOTE" ? "Gutschrift" : invoice.status === "CANCELLED" ? "Storniert" : "Ausgestellt"}</td>
+                <td title={invoice.printStatus?.lastError ?? ""}>{invoice.printStatus?.statusLabel ?? "Kein Auftrag"}</td>
                 <td>{formatEuro(invoice.totalCents)}</td>
                 <td className="space-x-2 whitespace-nowrap pr-3 text-right">
                   <button className="underline" type="button" onClick={() => openInvoice(invoice.id).catch((caught) => setError(caught instanceof Error ? caught.message : "Öffnen fehlgeschlagen."))}>Ansehen</button>
+                  <button className="underline" type="button" onClick={() => api(`/api/admin/printing/reprint`, { method: "POST", body: JSON.stringify({ invoiceId: invoice.id }) }).then(() => { setNotice("Nachdruck liegt in der Warteschlange."); setTick((value) => value + 1); }).catch((caught) => setError(caught instanceof Error ? caught.message : "Nachdruck fehlgeschlagen."))}>Nachdruck</button>
                   <button className="underline" type="button" onClick={() => window.open(`/admin/invoices/${invoice.id}/print`, "_blank", "noopener")}>Drucken</button>
                   <button className="underline" type="button" onClick={() => downloadPdf(invoice).catch((caught) => setError(caught instanceof Error ? caught.message : "PDF fehlgeschlagen."))}>PDF</button>
                 </td>
               </tr>
             ))}
-            {data && data.items.length === 0 ? <tr><td className="px-3 py-6 text-mute" colSpan={8}>Keine Rechnungen für diese Auswahl.</td></tr> : null}
+            {data && data.items.length === 0 ? <tr><td className="px-3 py-6 text-mute" colSpan={9}>Keine Rechnungen für diese Auswahl.</td></tr> : null}
           </tbody>
         </table>
       </div>

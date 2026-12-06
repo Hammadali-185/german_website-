@@ -16,6 +16,7 @@ import { DashboardHome } from "./DashboardHome";
 import { AreasPanel, HoursPanel, SettingsPanel } from "./ExistingPanels";
 import { OffersDesk } from "./OffersDesk";
 import { InvoiceDesk } from "./InvoiceDesk";
+import { PrinterDesk } from "./PrinterDesk";
 import { OrderDesk } from "./OrderDesk";
 import { ReportsDesk } from "./ReportsDesk";
 import { StatusDesk } from "./StatusDesk";
@@ -312,6 +313,7 @@ export function AdminDashboard() {
           {section === "dashboard" ? <DashboardHome refreshKey={refreshKey} live={live} /> : null}
           {section === "sales-orders" ? <OrderDesk mode="orders" refreshKey={refreshKey} freshIds={freshIds} /> : null}
           {section === "invoices" ? <InvoiceDesk /> : null}
+          {section === "printing" ? <PrinterDesk /> : null}
           {section === "sales-deliveries" ? <OrderDesk mode="deliveries" refreshKey={refreshKey} freshIds={freshIds} /> : null}
           {section === "catalog-products" ? <CatalogDesk initialTab="products" showTabs={false} /> : null}
           {section === "catalog-categories" ? <CatalogDesk initialTab="categories" showTabs={false} /> : null}

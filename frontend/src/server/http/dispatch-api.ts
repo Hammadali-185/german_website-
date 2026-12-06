@@ -284,6 +284,11 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
     );
   }
 
+  if (path[0] === "print-agent") {
+    const { handlePrintAgentRequest } = await import("@/server/services/printing/print-http");
+    return handlePrintAgentRequest(req, method, path);
+  }
+
   if (path[0] === "admin") {
     const admin = assertAdmin(user);
     const adminPath = path.slice(1);

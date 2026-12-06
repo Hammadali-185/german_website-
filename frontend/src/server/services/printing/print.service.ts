@@ -1,0 +1,565 @@
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { Prisma, type PrintJobStatus, type PrismaClient } from "@prisma/client";
+import { prisma } from "@/server/db/prisma";
+import { HttpError } from "@/server/utils/http";
+import { hashToken, newToken } from "@/server/utils/password";
+import { schedulePublish } from "@/server/services/realtime/publish";
+import type { InvoiceView } from "@/components/admin/InvoiceDocument";
+import { issueInvoiceForOrder } from "@/server/services/invoices/invoice.service";
+import { ensurePrintStorage } from "./print-schema";
+import { isQaOrder } from "@/server/services/orders/qa-order";
+
+const STALE_MS = 45_000;
+const ABANDON_MS = 3 * 60_000;
+const jobInclude = { printer: { include: { agent: true } }, invoice: { select: { id: true, number: true } } } satisfies Prisma.PrintJobInclude;
+
+export const PRINT_STATUS_LABEL: Record<PrintJobStatus, string> = {
+  PENDING: "Warteschlange",
+  PROCESSING: "Wird gedruckt",
+  SUBMITTED: "Druckauftrag gesendet",
+  PRINTED: "Gedruckt",
+  FAILED: "Druck fehlgeschlagen",
+};
+
+type Tx = Prisma.TransactionClient;
+
+function tokensEqual(storedHash: string, token: string) {
+  const next = Buffer.from(hashToken(token));
+  const current = Buffer.from(storedHash);
+  return next.length === current.length && timingSafeEqual(next, current);
+}
+
+function presentJob(job: Prisma.PrintJobGetPayload<{ include: typeof jobInclude }>) {
+  const seen = job.printer?.agent.lastSeenAt?.getTime() ?? 0;
+  const agentOnline = Boolean(job.printer && !job.printer.agent.revokedAt && Date.now() - seen <= STALE_MS);
+  return {
+    ...job,
+    statusLabel: PRINT_STATUS_LABEL[job.status],
+    printerConnected: job.printer ? agentOnline && job.printer.online : false,
+    connectionLabel: job.printer && agentOnline && job.printer.online ? "Verbunden" : "Drucker nicht verbunden",
+  };
+}
+
+async function settingsRow() {
+  await ensurePrintStorage();
+  return prisma.printSettings.upsert({
+    where: { id: "default" },
+    update: {},
+    create: { id: "default" },
+  });
+}
+
+async function note(invoiceId: string | null | undefined, type: string, detail: string) {
+  if (!invoiceId) return;
+  await prisma.invoiceEvent.create({ data: { invoiceId, type, detail } }).catch(() => undefined);
+}
+
+async function touchOrder(orderId: string | null | undefined) {
+  if (!orderId) return;
+  await prisma.order.update({ where: { id: orderId }, data: { updatedAt: new Date() } }).catch(() => undefined);
+  await prisma.realtimeOutbox.create({
+    data: { type: "print.status", payload: { eventId: randomUUID(), orderId } },
+  }).catch(() => undefined);
+  schedulePublish();
+}
+
+export async function queueCheckoutIntent(tx: Tx, orderId: string) {
+  await tx.printIntent.create({ data: { orderId, dedupeKey: "AUTO" } });
+}
+
+/** Invoice plus at most one automatic job. Safe to call again after a crash or a repeated checkout. */
+export async function processCheckoutPrint(orderId: string) {
+  const started = Date.now();
+  await ensurePrintStorage();
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: { id: true, status: true, notes: true, idempotencyKey: true },
+  });
+  if (!order || isQaOrder(order)) return { skipped: "qa" as const, ms: Date.now() - started };
+  const intent = await prisma.printIntent.findUnique({ where: { orderId_dedupeKey: { orderId, dedupeKey: "AUTO" } } });
+  if (!intent) return { skipped: "no-intent" as const, ms: Date.now() - started };
+  if (intent.processedAt) return { skipped: "done" as const, ms: Date.now() - started };
+  if (order.status === "CANCELLED" || order.status === "REJECTED") {
+    await cancelPendingPrints(orderId);
+    await prisma.printIntent.update({ where: { id: intent.id }, data: { processedAt: new Date(), lastError: null } });
+    return { skipped: "closed" as const, ms: Date.now() - started };
+  }
+  try {
+    const invoice = await issueInvoiceForOrder(orderId, { allowPending: true });
+    const settings = await settingsRow();
+    let printerId = settings.defaultPrinterId;
+    if (printerId) {
+      const printer = await prisma.printDevice.findUnique({ where: { id: printerId }, select: { id: true } });
+      if (!printer) printerId = null;
+    }
+    if (settings.autoPrint && invoice.kind === "INVOICE") {
+      await createJob({
+        invoiceId: invoice.id,
+        orderId,
+        dedupeKey: "AUTO",
+        paper: "A4",
+        printerId,
+        detail: "Automatischer Druckauftrag angelegt.",
+      });
+    }
+    await prisma.printIntent.update({ where: { id: intent.id }, data: { processedAt: new Date(), lastError: null } });
+    return { invoiceId: invoice.id, ms: Date.now() - started };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Druckauftrag konnte nicht angelegt werden.";
+    await prisma.printIntent.update({ where: { id: intent.id }, data: { lastError: message.slice(0, 300) } }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function createJob(input: {
+  invoiceId: string | null;
+  orderId: string | null;
+  dedupeKey: string;
+  paper: "A4";
+  printerId: string | null;
+  detail: string;
+}) {
+  try {
+    const job = await prisma.printJob.create({
+      data: {
+        invoiceId: input.invoiceId,
+        orderId: input.orderId,
+        dedupeKey: input.dedupeKey,
+        paper: input.paper,
+        printerId: input.printerId,
+        documentName: "",
+      },
+      include: jobInclude,
+    });
+    await prisma.printJob.update({ where: { id: job.id }, data: { documentName: `pb-${job.id}.pdf` } });
+    await note(input.invoiceId, "PRINT_QUEUED", input.detail);
+    await touchOrder(input.orderId);
+    return job;
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && input.invoiceId) {
+      const existing = await prisma.printJob.findUnique({
+        where: { invoiceId_dedupeKey: { invoiceId: input.invoiceId, dedupeKey: input.dedupeKey } },
+        include: jobInclude,
+      });
+      if (existing) return existing;
+    }
+    throw error;
+  }
+}
+
+export async function cancelPendingPrints(orderId: string) {
+  await ensurePrintStorage();
+  await prisma.printJob.updateMany({
+    where: { orderId, status: "PENDING" },
+    data: { status: "FAILED", lastError: "Bestellung storniert. Der Auftrag wurde nicht an den Drucker gesendet." },
+  });
+}
+
+export async function recoverAbandonedJobs(now = new Date()) {
+  await ensurePrintStorage();
+  const cutoff = new Date(now.getTime() - ABANDON_MS);
+  await prisma.$executeRaw`
+    UPDATE "PrintJob"
+    SET "status" = 'PENDING',
+        "claimToken" = NULL,
+        "claimedByAgentId" = NULL,
+        "lastError" = 'Verarbeitung abgebrochen. Der Auftrag liegt wieder in der Warteschlange.',
+        "updatedAt" = NOW()
+    WHERE "status" = 'PROCESSING'
+      AND "processingStartedAt" < ${cutoff}
+      AND "attempts" < "maxAttempts"
+  `;
+  await prisma.$executeRaw`
+    UPDATE "PrintJob"
+    SET "status" = 'FAILED',
+        "lastError" = 'Verarbeitung abgebrochen und Versuchslimit erreicht.',
+        "updatedAt" = NOW()
+    WHERE "status" = 'PROCESSING'
+      AND "processingStartedAt" < ${cutoff}
+      AND "attempts" >= "maxAttempts"
+  `;
+}
+
+export async function drainPrintIntents(limit = 5) {
+  await ensurePrintStorage();
+  const pending = await prisma.printIntent.findMany({
+    where: { processedAt: null },
+    orderBy: { createdAt: "asc" },
+    take: limit,
+    select: { orderId: true },
+  });
+  for (const intent of pending) {
+    try {
+      await processCheckoutPrint(intent.orderId);
+    } catch (error) {
+      console.warn("[print] intent", error instanceof Error ? error.message : "failed");
+    }
+  }
+}
+
+export async function printingOverview() {
+  await ensurePrintStorage();
+  await drainPrintIntents();
+  await recoverAbandonedJobs();
+  const [settings, agents, jobs, counts] = await Promise.all([
+    settingsRow(),
+    prisma.printAgent.findMany({ orderBy: { createdAt: "asc" }, include: { printers: { orderBy: { windowsName: "asc" } } } }),
+    prisma.printJob.findMany({ orderBy: { createdAt: "desc" }, take: 50, include: jobInclude }),
+    prisma.printJob.groupBy({ by: ["status"], _count: { _all: true } }),
+  ]);
+  const now = Date.now();
+  return {
+    settings,
+    autoPrint: settings.autoPrint,
+    paper: "A4",
+    agents: agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      tokenPrefix: agent.tokenPrefix,
+      revokedAt: agent.revokedAt,
+      lastSeenAt: agent.lastSeenAt,
+      connected: Boolean(!agent.revokedAt && agent.lastSeenAt && now - agent.lastSeenAt.getTime() <= STALE_MS),
+      printers: agent.printers.map((printer) => ({
+        ...printer,
+        isDefault: printer.id === settings.defaultPrinterId,
+        connectionLabel:
+          !agent.revokedAt && agent.lastSeenAt && now - agent.lastSeenAt.getTime() <= STALE_MS && printer.online
+            ? "Verbunden"
+            : "Drucker nicht verbunden",
+      })),
+    })),
+    jobs: jobs.map(presentJob),
+    counts: Object.fromEntries(counts.map((row) => [row.status, row._count._all])),
+    statusLabels: PRINT_STATUS_LABEL,
+    note: "Gedruckt bedeutet, dass der Windows-Spooler den Abschluss gemeldet hat. Das ist kein Nachweis, dass Papier ausgegeben wurde. Druckauftrag gesendet bedeutet nur, dass Windows den Auftrag angenommen hat.",
+  };
+}
+
+export async function updatePrintSettings(input: { autoPrint?: boolean; defaultPrinterId?: string | null }) {
+  await ensurePrintStorage();
+  if (input.defaultPrinterId) {
+    const printer = await prisma.printDevice.findUnique({ where: { id: input.defaultPrinterId }, include: { agent: true } });
+    if (!printer || printer.agent.revokedAt) throw new HttpError(400, "Dieser Drucker ist nicht registriert.", "PRINTER");
+  }
+  return prisma.printSettings.upsert({
+    where: { id: "default" },
+    update: {
+      autoPrint: input.autoPrint,
+      defaultPrinterId: input.defaultPrinterId === undefined ? undefined : input.defaultPrinterId,
+    },
+    create: {
+      id: "default",
+      autoPrint: input.autoPrint ?? true,
+      defaultPrinterId: input.defaultPrinterId ?? null,
+    },
+  });
+}
+
+export async function createPrintAgent(name: string) {
+  await ensurePrintStorage();
+  const token = `pbpa_${newToken()}`;
+  const agent = await prisma.printAgent.create({
+    data: { name: name.trim().slice(0, 80), tokenHash: hashToken(token), tokenPrefix: token.slice(0, 12) },
+  });
+  return { agent: { id: agent.id, name: agent.name, tokenPrefix: agent.tokenPrefix }, token };
+}
+
+export async function rotatePrintAgent(id: string) {
+  await ensurePrintStorage();
+  const token = `pbpa_${newToken()}`;
+  const agent = await prisma.printAgent.update({
+    where: { id },
+    data: { tokenHash: hashToken(token), tokenPrefix: token.slice(0, 12), revokedAt: null },
+  });
+  return { agent: { id: agent.id, name: agent.name, tokenPrefix: agent.tokenPrefix }, token };
+}
+
+export async function revokePrintAgent(id: string) {
+  await ensurePrintStorage();
+  await prisma.printAgent.update({ where: { id }, data: { revokedAt: new Date() } });
+  return { revoked: true };
+}
+
+export async function authenticatePrintAgent(token: string) {
+  await ensurePrintStorage();
+  if (!token.startsWith("pbpa_") || token.length < 20) throw new HttpError(401, "Ungültiger Druck-Agent.", "PRINT_AGENT");
+  const agent = await prisma.printAgent.findUnique({ where: { tokenHash: hashToken(token) } });
+  if (!agent || agent.revokedAt || !tokensEqual(agent.tokenHash, token)) {
+    throw new HttpError(401, "Ungültiger Druck-Agent.", "PRINT_AGENT");
+  }
+  return agent;
+}
+
+export async function recordPrinters(agentId: string, printers: Array<{ name: string; online: boolean }>) {
+  await ensurePrintStorage();
+  const now = new Date();
+  await prisma.printAgent.update({ where: { id: agentId }, data: { lastSeenAt: now } });
+  const names = new Set<string>();
+  for (const printer of printers) {
+    const windowsName = printer.name.trim().slice(0, 200);
+    if (!windowsName) continue;
+    names.add(windowsName);
+    await prisma.printDevice.upsert({
+      where: { agentId_windowsName: { agentId, windowsName } },
+      update: { online: printer.online, lastSeenAt: now },
+      create: { agentId, windowsName, online: printer.online, lastSeenAt: now },
+    });
+  }
+  await prisma.printDevice.updateMany({
+    where: { agentId, windowsName: { notIn: [...names] } },
+    data: { online: false },
+  });
+}
+
+export async function claimNextJob(agentId: string) {
+  await ensurePrintStorage();
+  await drainPrintIntents();
+  await recoverAbandonedJobs();
+  const settings = await settingsRow();
+  const claimToken = newToken();
+  const rows = await prisma.$transaction(async (tx) => {
+    return tx.$queryRaw<Array<{ id: string }>>`
+      WITH next_job AS (
+        SELECT "id" FROM "PrintJob"
+        WHERE "status" = 'PENDING'
+          AND "attempts" < "maxAttempts"
+          AND ("printerId" IS NOT NULL OR ${settings.defaultPrinterId}::text IS NOT NULL)
+        ORDER BY "createdAt" ASC
+        FOR UPDATE SKIP LOCKED
+        LIMIT 1
+      )
+      UPDATE "PrintJob" AS job
+      SET "status" = 'PROCESSING',
+          "processingStartedAt" = NOW(),
+          "attempts" = job."attempts" + 1,
+          "claimToken" = ${claimToken},
+          "claimedByAgentId" = ${agentId},
+          "printerId" = COALESCE(job."printerId", ${settings.defaultPrinterId}),
+          "updatedAt" = NOW()
+      FROM next_job
+      WHERE job."id" = next_job."id"
+      RETURNING job."id"
+    `;
+  });
+  const id = rows[0]?.id;
+  if (!id) return { job: null as null, waiting: settings.defaultPrinterId ? ("EMPTY" as const) : ("NO_PRINTER" as const) };
+  const job = await prisma.printJob.findUnique({ where: { id }, include: jobInclude });
+  if (!job) return { job: null as null, waiting: "EMPTY" as const };
+  return {
+    job: {
+      id: job.id,
+      claimToken,
+      paper: "A4" as const,
+      pagePath: `/agent-invoice/${job.id}?claim=${encodeURIComponent(claimToken)}`,
+      documentName: job.documentName || `pb-${job.id}.pdf`,
+      invoiceNumber: job.invoice?.number ?? null,
+      printerName: job.printer?.windowsName ?? null,
+      attempts: job.attempts,
+      maxAttempts: job.maxAttempts,
+    },
+  };
+}
+
+function textRecord(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
+export function invoiceView(invoice: {
+  id: string;
+  number: string;
+  kind: InvoiceView["kind"];
+  status: InvoiceView["status"];
+  orderId: string;
+  orderPublicNumber: number;
+  issuedAt: Date;
+  customerName: string;
+  customerEmail: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  totalCents: number;
+  taxNote: string;
+  businessJson: unknown;
+  customerJson: unknown;
+  totalsJson: unknown;
+  items: Array<{ id: string; position: number; description: string; quantity: number; unitPriceCents: number; lineTotalCents: number }>;
+}): InvoiceView {
+  const totals = invoice.totalsJson;
+  const totalsRecord = totals && typeof totals === "object" && !Array.isArray(totals) ? (totals as InvoiceView["totalsJson"]) : {
+    subtotalCents: 0,
+    discountCents: 0,
+    deliveryFeeCents: 0,
+    totalCents: invoice.totalCents,
+    amountPaidCents: 0,
+    balanceCents: invoice.totalCents,
+  };
+  return {
+    id: invoice.id,
+    number: invoice.number,
+    kind: invoice.kind,
+    status: invoice.status,
+    orderId: invoice.orderId,
+    orderPublicNumber: invoice.orderPublicNumber,
+    issuedAt: invoice.issuedAt.toISOString(),
+    customerName: invoice.customerName,
+    customerEmail: invoice.customerEmail,
+    paymentMethod: invoice.paymentMethod,
+    paymentStatus: invoice.paymentStatus,
+    totalCents: invoice.totalCents,
+    taxNote: invoice.taxNote,
+    businessJson: textRecord(invoice.businessJson),
+    customerJson: textRecord(invoice.customerJson),
+    totalsJson: totalsRecord,
+    items: invoice.items.map((item) => ({
+      id: item.id,
+      position: item.position,
+      description: item.description,
+      quantity: item.quantity,
+      unitPriceCents: item.unitPriceCents,
+      lineTotalCents: item.lineTotalCents,
+    })),
+    events: [],
+  };
+}
+
+async function printableInvoice(jobId: string, claimToken: string) {
+  const job = await prisma.printJob.findUnique({
+    where: { id: jobId },
+    include: { invoice: { include: { items: { orderBy: { position: "asc" as const } } } } },
+  });
+  if (!job || job.claimToken !== claimToken || (job.status !== "PROCESSING" && job.status !== "SUBMITTED")) return null;
+  return job;
+}
+
+export async function invoiceForPrintClaim(jobId: string, claimToken: string) {
+  await ensurePrintStorage();
+  const job = await printableInvoice(jobId, claimToken);
+  if (!job?.invoice) return null;
+  return invoiceView(job.invoice);
+}
+
+export async function printPageForClaim(jobId: string, claimToken: string) {
+  await ensurePrintStorage();
+  const job = await printableInvoice(jobId, claimToken);
+  if (!job) return null;
+  return { testPage: !job.invoice, invoice: job.invoice ? invoiceView(job.invoice) : null };
+}
+
+export async function jobDocument(agentId: string, jobId: string, claimToken: string) {
+  await ensurePrintStorage();
+  const job = await printableInvoice(jobId, claimToken);
+  if (!job || job.claimedByAgentId !== agentId) throw new HttpError(404, "Druckauftrag nicht gefunden.", "PRINT_JOB");
+  return { pagePath: `/agent-invoice/${job.id}?claim=${encodeURIComponent(claimToken)}` };
+}
+
+export async function reportJob(
+  agentId: string,
+  jobId: string,
+  input: { claimToken: string; outcome: "SUBMITTED" | "FAILED" | "SPOOLER_COMPLETED"; error?: string },
+) {
+  await ensurePrintStorage();
+  const job = await prisma.printJob.findUnique({ where: { id: jobId } });
+  if (!job || job.claimedByAgentId !== agentId || job.claimToken !== input.claimToken) {
+    throw new HttpError(404, "Druckauftrag nicht gefunden.", "PRINT_JOB");
+  }
+  if (job.status === "PRINTED") return presentJob(await prisma.printJob.findUniqueOrThrow({ where: { id: jobId }, include: jobInclude }));
+  const error = input.error?.trim().slice(0, 300) || null;
+  if (input.outcome === "SPOOLER_COMPLETED") {
+    const updated = await prisma.printJob.update({
+      where: { id: jobId },
+      data: { status: "PRINTED", printedAt: new Date(), submittedAt: job.submittedAt ?? new Date(), lastError: null },
+      include: jobInclude,
+    });
+    await note(job.invoiceId, "PRINT_SPOOLER", "Der Windows-Spooler hat den Abschluss gemeldet. Das bestätigt nicht die Papierausgabe.");
+    await touchOrder(job.orderId);
+    return presentJob(updated);
+  }
+  if (input.outcome === "SUBMITTED") {
+    const updated = await prisma.printJob.update({
+      where: { id: jobId },
+      data: { status: "SUBMITTED", submittedAt: new Date(), lastError: error },
+      include: jobInclude,
+    });
+    await note(job.invoiceId, "PRINT_SUBMITTED", "Der Auftrag wurde an Windows übergeben und ist nicht als gedruckt markiert.");
+    await touchOrder(job.orderId);
+    return presentJob(updated);
+  }
+  const retry = job.attempts < job.maxAttempts;
+  const updated = await prisma.printJob.update({
+    where: { id: jobId },
+    data: retry
+      ? { status: "PENDING", claimToken: null, claimedByAgentId: null, lastError: error || "Drucken fehlgeschlagen." }
+      : { status: "FAILED", lastError: error || "Drucken fehlgeschlagen." },
+    include: jobInclude,
+  });
+  await note(job.invoiceId, "PRINT_FAILED", updated.lastError || "Drucken fehlgeschlagen.");
+  await touchOrder(job.orderId);
+  return presentJob(updated);
+}
+
+export async function retryPrintJob(id: string) {
+  await ensurePrintStorage();
+  const job = await prisma.printJob.findUnique({ where: { id } });
+  if (!job) throw new HttpError(404, "Druckauftrag nicht gefunden.", "PRINT_JOB");
+  if (job.status === "PROCESSING") throw new HttpError(409, "Der Auftrag wird gerade verarbeitet.", "PRINT_JOB");
+  const updated = await prisma.printJob.update({
+    where: { id },
+    data: { status: "PENDING", attempts: 0, lastError: null, claimToken: null, claimedByAgentId: null, processingStartedAt: null },
+    include: jobInclude,
+  });
+  await note(job.invoiceId, "PRINT_RETRY", "Ein Administrator hat den Druckauftrag erneut in die Warteschlange gelegt.");
+  return presentJob(updated);
+}
+
+export async function reprintInvoice(invoiceId: string) {
+  await ensurePrintStorage();
+  const invoice = await prisma.invoice.findUnique({ where: { id: invoiceId } });
+  if (!invoice) throw new HttpError(404, "Rechnung nicht gefunden.", "PRINT_JOB");
+  const settings = await settingsRow();
+  const job = await createJob({
+    invoiceId: invoice.id,
+    orderId: invoice.orderId,
+    dedupeKey: `REPRINT:${randomUUID()}`,
+    paper: "A4",
+    printerId: settings.defaultPrinterId,
+    detail: "Manueller Nachdruck angelegt.",
+  });
+  return presentJob(await prisma.printJob.findUniqueOrThrow({ where: { id: job.id }, include: jobInclude }));
+}
+
+export async function queueTestPage(printerId: string) {
+  await ensurePrintStorage();
+  const printer = await prisma.printDevice.findUnique({ where: { id: printerId }, include: { agent: true } });
+  if (!printer || printer.agent.revokedAt) throw new HttpError(400, "Dieser Drucker ist nicht registriert.", "PRINTER");
+  const job = await createJob({
+    invoiceId: null,
+    orderId: null,
+    dedupeKey: `TEST:${randomUUID()}`,
+    paper: "A4",
+    printerId: printer.id,
+    detail: "Testseite.",
+  });
+  return presentJob(await prisma.printJob.findUniqueOrThrow({ where: { id: job.id }, include: jobInclude }));
+}
+
+export async function latestPrintByInvoice(invoiceIds: string[]) {
+  if (!invoiceIds.length) return {} as Record<string, { status: PrintJobStatus; statusLabel: string; lastError: string | null }>;
+  try {
+    await ensurePrintStorage();
+    const jobs = await prisma.printJob.findMany({
+      where: { invoiceId: { in: invoiceIds } },
+      orderBy: { createdAt: "desc" },
+      select: { invoiceId: true, status: true, lastError: true },
+    });
+    const map: Record<string, { status: PrintJobStatus; statusLabel: string; lastError: string | null }> = {};
+    for (const job of jobs) {
+      if (!job.invoiceId || map[job.invoiceId]) continue;
+      map[job.invoiceId] = { status: job.status, statusLabel: PRINT_STATUS_LABEL[job.status], lastError: job.lastError };
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+export type PrintDb = PrismaClient;

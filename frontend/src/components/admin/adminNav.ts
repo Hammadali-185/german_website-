@@ -18,6 +18,7 @@ import {
   MapPinned,
   Percent,
   Package,
+  Printer,
   Puzzle,
   Receipt,
   RotateCcw,
@@ -46,6 +47,7 @@ export type AdminSection =
   | "sales-deliveries"
   | "sales-returns"
   | "invoices"
+  | "printing"
   | "customers"
   | "customer-groups"
   | "customer-ip"
@@ -101,6 +103,7 @@ export const adminNavGroups: AdminNavGroup[] = [
     items: [
       { id: "sales-orders", label: "Aufträge", icon: ShoppingBag, ready: true },
       { id: "invoices", label: "Rechnungen", icon: Receipt, ready: true },
+      { id: "printing", label: "Drucker", icon: Printer, ready: true },
       { id: "sales-deliveries", label: "Lieferungen", icon: Truck, ready: true },
       { id: "sales-returns", label: "Retouren", icon: RotateCcw, ready: false },
     ],

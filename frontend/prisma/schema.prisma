@@ -323,6 +323,7 @@ model Order {
   statusEvents       OrderStatusEvent[]
   notifications      Notification[]
   invoices           Invoice[]
+  printIntents       PrintIntent[]
 
   @@index([userId, createdAt])
   @@index([createdAt])
@@ -474,6 +475,7 @@ model Invoice {
   taxNote            String         @db.Text
   items              InvoiceItem[]
   events             InvoiceEvent[]
+  printJobs          PrintJob[]
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 
@@ -515,6 +517,94 @@ model ContactMessage {
   message   String   @db.Text
   createdAt DateTime @default(now())
   read      Boolean  @default(false)
+}
+
+enum PrintJobStatus {
+  PENDING
+  PROCESSING
+  SUBMITTED
+  PRINTED
+  FAILED
+}
+
+enum PrintPaper {
+  A4
+  ROLL_80
+}
+
+model PrintSettings {
+  id               String     @id @default("default")
+  autoPrint        Boolean    @default(true)
+  paper            PrintPaper @default(A4)
+  defaultPrinterId String?
+  updatedAt        DateTime   @updatedAt
+}
+
+model PrintAgent {
+  id          String        @id @default(cuid())
+  name        String
+  tokenHash   String        @unique
+  tokenPrefix String
+  revokedAt   DateTime?
+  lastSeenAt  DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  printers    PrintDevice[]
+}
+
+model PrintDevice {
+  id          String     @id @default(cuid())
+  agentId     String
+  agent       PrintAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  windowsName String
+  online      Boolean    @default(false)
+  lastSeenAt  DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  jobs        PrintJob[]
+
+  @@unique([agentId, windowsName])
+}
+
+/// Durable marker written in the order transaction. The invoice and print job are created after commit.
+model PrintIntent {
+  id          String    @id @default(cuid())
+  orderId     String
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  dedupeKey   String    @default("AUTO")
+  processedAt DateTime?
+  lastError   String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([orderId, dedupeKey])
+  @@index([processedAt, createdAt])
+}
+
+model PrintJob {
+  id                  String         @id @default(cuid())
+  invoiceId           String?
+  invoice             Invoice?       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  orderId             String?
+  printerId           String?
+  printer             PrintDevice?   @relation(fields: [printerId], references: [id], onDelete: SetNull)
+  dedupeKey           String
+  status              PrintJobStatus @default(PENDING)
+  paper               PrintPaper     @default(A4)
+  attempts            Int            @default(0)
+  maxAttempts         Int            @default(5)
+  lastError           String?
+  claimToken          String?
+  claimedByAgentId    String?
+  documentName        String         @default("")
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  processingStartedAt DateTime?
+  submittedAt         DateTime?
+  printedAt           DateTime?
+
+  @@unique([invoiceId, dedupeKey])
+  @@index([status, createdAt])
+  @@index([orderId, createdAt])
 }
 
 /// Shared rate-limit counters for serverless (Vercel) instances. Additive; no existing data impacted.
