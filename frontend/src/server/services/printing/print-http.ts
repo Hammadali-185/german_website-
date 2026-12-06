@@ -23,7 +23,7 @@ export async function handlePrintAgentRequest(req: NextRequest, method: string, 
     const body = z
       .object({
         printers: z
-          .array(z.object({ name: z.string().trim().min(1).max(200), online: z.boolean() }))
+          .array(z.object({ name: z.string().trim().min(1).max(200), online: z.boolean(), preferred: z.boolean().optional() }))
           .max(50),
       })
       .parse(await req.json());

@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { listPrinters, printInvoicePage, spoolerReportsComplete } from "./print-windows.mjs";
+import { isPhysicalPrinter, listPrinters, printInvoicePage, spoolerReportsComplete } from "./print-windows.mjs";
 
 const root = process.env.PROGRAMDATA ? path.join(process.env.PROGRAMDATA, "PizzaBlitzPrintAgent") : path.join(process.cwd(), "data");
 const configPath = process.env.PB_PRINT_CONFIG || path.join(root, "config.json");
@@ -50,6 +50,7 @@ async function once(config) {
   let printers = [];
   try {
     printers = await listPrinters();
+    printers.sort((a, b) => Number(b.preferred && isPhysicalPrinter(b.name)) - Number(a.preferred && isPhysicalPrinter(a.name)));
   } catch (error) {
     await log(`Druckerliste fehlgeschlagen: ${error instanceof Error ? error.message : "unbekannt"}`);
   }
@@ -60,12 +61,13 @@ async function once(config) {
   const job = body.job;
   const file = path.join(tmpdir(), job.documentName || `pb-${job.id}.pdf`);
   try {
-    if (!job.printerName) throw new Error("Kein Druckername im Auftrag.");
+    const printerName = job.printerName || printers.find((printer) => printer.online && isPhysicalPrinter(printer.name))?.name;
+    if (!printerName) throw new Error("Kein Druckername im Auftrag.");
     const pageUrl = `${config.apiBase}${job.pagePath}`;
-    await printInvoicePage(pageUrl, job.printerName, file);
+    await printInvoicePage(pageUrl, printerName, file);
     let outcome = "SUBMITTED";
     try {
-      if (await spoolerReportsComplete(job.printerName, job.documentName)) outcome = "SPOOLER_COMPLETED";
+      if (await spoolerReportsComplete(printerName, job.documentName)) outcome = "SPOOLER_COMPLETED";
     } catch {
       outcome = "SUBMITTED";
     }
@@ -89,6 +91,12 @@ async function once(config) {
 
 async function main() {
   await mkdir(root, { recursive: true });
+  if (process.argv.includes("--once")) {
+    const config = await loadConfig();
+    const worked = await once(config);
+    await log(worked ? "Ein Auftrag verarbeitet." : "Kein Auftrag in der Warteschlange.");
+    return;
+  }
   let failures = 0;
   for (;;) {
     try {

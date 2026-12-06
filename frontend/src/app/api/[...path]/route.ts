@@ -20,10 +20,29 @@ function pathFromParams(raw: string | string[] | undefined) {
  * Single serverless function for all `/api/*` on Vercel Hobby (12-function limit).
  * Paths and methods are dispatched in `dispatchApi` — URL contracts unchanged.
  */
-const handler = apiRoute(async ({ req, params, user }) => {
+const dispatch = apiRoute(async ({ req, params, user }) => {
   const path = pathFromParams(params.path);
   return dispatchApi({ req, path, user });
 });
+
+/**
+ * The print agent authenticates with a bearer token, not the browser session cookie.
+ * CSRF protects cookie-authenticated requests. It does not apply to this path.
+ */
+const printAgent = apiRoute(
+  async ({ req, params, user }) => {
+    const path = pathFromParams(params.path);
+    return dispatchApi({ req, path, user });
+  },
+  { auth: "optional", csrf: false },
+);
+
+async function handler(req: NextRequest, context: RouteContext) {
+  const params = await context.params;
+  const path = pathFromParams(params.path);
+  if (path[0] === "print-agent") return printAgent(req, context);
+  return dispatch(req, context);
+}
 
 /** Health + CSRF skip apiRoute wrapper so CSRF Set-Cookie matches JSON body token. */
 export async function GET(req: NextRequest, context: RouteContext) {

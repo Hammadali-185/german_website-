@@ -21,8 +21,6 @@ export const PRINT_STATUS_LABEL: Record<PrintJobStatus, string> = {
   FAILED: "Druck fehlgeschlagen",
 };
 
-type Tx = Prisma.TransactionClient;
-
 function tokensEqual(storedHash: string, token: string) {
   const next = Buffer.from(hashToken(token));
   const current = Buffer.from(storedHash);
@@ -63,11 +61,26 @@ async function touchOrder(orderId: string | null | undefined) {
   schedulePublish();
 }
 
-export async function queueCheckoutIntent(tx: Tx, orderId: string) {
-  await tx.printIntent.create({ data: { orderId, dedupeKey: "AUTO" } });
+const PRINTABLE_STATUSES = ["PENDING", "ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "COMPLETED"] as const;
+
+/** One automatic print when the order is placed. The admin portal does not have to be open. */
+export async function queueConfirmedPrint(orderId: string) {
+  await ensurePrintStorage();
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: { id: true, status: true, notes: true, idempotencyKey: true },
+  });
+  if (!order || isQaOrder(order)) return { skipped: "qa" as const };
+  if (!PRINTABLE_STATUSES.includes(order.status as (typeof PRINTABLE_STATUSES)[number])) return { skipped: "not-confirmed" as const };
+  await prisma.printIntent.upsert({
+    where: { orderId_dedupeKey: { orderId, dedupeKey: "AUTO" } },
+    create: { orderId, dedupeKey: "AUTO" },
+    update: {},
+  });
+  return processCheckoutPrint(orderId);
 }
 
-/** Invoice plus at most one automatic job. Safe to call again after a crash or a repeated checkout. */
+/** Invoice plus at most one automatic job. Safe to call again after a repeated status update. */
 export async function processCheckoutPrint(orderId: string) {
   const started = Date.now();
   await ensurePrintStorage();
@@ -76,6 +89,9 @@ export async function processCheckoutPrint(orderId: string) {
     select: { id: true, status: true, notes: true, idempotencyKey: true },
   });
   if (!order || isQaOrder(order)) return { skipped: "qa" as const, ms: Date.now() - started };
+  if (!PRINTABLE_STATUSES.includes(order.status as (typeof PRINTABLE_STATUSES)[number])) {
+    return { skipped: "not-confirmed" as const, ms: Date.now() - started };
+  }
   const intent = await prisma.printIntent.findUnique({ where: { orderId_dedupeKey: { orderId, dedupeKey: "AUTO" } } });
   if (!intent) return { skipped: "no-intent" as const, ms: Date.now() - started };
   if (intent.processedAt) return { skipped: "done" as const, ms: Date.now() - started };
@@ -85,7 +101,7 @@ export async function processCheckoutPrint(orderId: string) {
     return { skipped: "closed" as const, ms: Date.now() - started };
   }
   try {
-    const invoice = await issueInvoiceForOrder(orderId, { allowPending: true });
+    const invoice = await issueInvoiceForOrder(orderId, { allowPending: order.status === "PENDING" });
     const settings = await settingsRow();
     let printerId = settings.defaultPrinterId;
     if (printerId) {
@@ -290,7 +306,29 @@ export async function authenticatePrintAgent(token: string) {
   return agent;
 }
 
-export async function recordPrinters(agentId: string, printers: Array<{ name: string; online: boolean }>) {
+/** File and virtual queues are not the restaurant's printer. */
+export function isPhysicalPrinter(name: string) {
+  return !/microsoft print to pdf|xps document writer|onenote|fax|adobe pdf|cutepdf|pdf24|foxit/i.test(name);
+}
+
+async function resolveConnectedPrinter(agentId: string, preferredName?: string) {
+  const settings = await settingsRow();
+  const current = settings.defaultPrinterId
+    ? await prisma.printDevice.findUnique({ where: { id: settings.defaultPrinterId } })
+    : null;
+  if (current?.online && isPhysicalPrinter(current.windowsName)) return current.id;
+  const devices = await prisma.printDevice.findMany({
+    where: { agentId, online: true },
+    orderBy: { windowsName: "asc" },
+  });
+  const physical = devices.filter((device) => isPhysicalPrinter(device.windowsName));
+  const chosen = physical.find((device) => device.windowsName === preferredName) ?? physical[0];
+  if (!chosen) return null;
+  await prisma.printSettings.update({ where: { id: "default" }, data: { defaultPrinterId: chosen.id } });
+  return chosen.id;
+}
+
+export async function recordPrinters(agentId: string, printers: Array<{ name: string; online: boolean; preferred?: boolean }>) {
   await ensurePrintStorage();
   const now = new Date();
   await prisma.printAgent.update({ where: { id: agentId }, data: { lastSeenAt: now } });
@@ -309,13 +347,15 @@ export async function recordPrinters(agentId: string, printers: Array<{ name: st
     where: { agentId, windowsName: { notIn: [...names] } },
     data: { online: false },
   });
+  const preferred = printers.find((printer) => printer.preferred && printer.online && isPhysicalPrinter(printer.name));
+  await resolveConnectedPrinter(agentId, preferred?.name);
 }
 
 export async function claimNextJob(agentId: string) {
   await ensurePrintStorage();
   await drainPrintIntents();
   await recoverAbandonedJobs();
-  const settings = await settingsRow();
+  const printerId = await resolveConnectedPrinter(agentId);
   const claimToken = newToken();
   const rows = await prisma.$transaction(async (tx) => {
     return tx.$queryRaw<Array<{ id: string }>>`
@@ -323,7 +363,7 @@ export async function claimNextJob(agentId: string) {
         SELECT "id" FROM "PrintJob"
         WHERE "status" = 'PENDING'
           AND "attempts" < "maxAttempts"
-          AND ("printerId" IS NOT NULL OR ${settings.defaultPrinterId}::text IS NOT NULL)
+          AND ("printerId" IS NOT NULL OR ${printerId}::text IS NOT NULL)
         ORDER BY "createdAt" ASC
         FOR UPDATE SKIP LOCKED
         LIMIT 1
@@ -334,7 +374,7 @@ export async function claimNextJob(agentId: string) {
           "attempts" = job."attempts" + 1,
           "claimToken" = ${claimToken},
           "claimedByAgentId" = ${agentId},
-          "printerId" = COALESCE(job."printerId", ${settings.defaultPrinterId}),
+          "printerId" = COALESCE(job."printerId", ${printerId}),
           "updatedAt" = NOW()
       FROM next_job
       WHERE job."id" = next_job."id"
@@ -342,7 +382,7 @@ export async function claimNextJob(agentId: string) {
     `;
   });
   const id = rows[0]?.id;
-  if (!id) return { job: null as null, waiting: settings.defaultPrinterId ? ("EMPTY" as const) : ("NO_PRINTER" as const) };
+  if (!id) return { job: null as null, waiting: printerId ? ("EMPTY" as const) : ("NO_PRINTER" as const) };
   const job = await prisma.printJob.findUnique({ where: { id }, include: jobInclude });
   if (!job) return { job: null as null, waiting: "EMPTY" as const };
   return {

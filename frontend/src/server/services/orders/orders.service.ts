@@ -21,9 +21,8 @@ import { promisedAtFor } from "./promise.js";
 import { quoteCoupon, reserveCoupon } from "../admin/coupons.service.js";
 import { assertPaymentReady } from "../payments/payments.service.js";
 import { cartItemSchema, orderSchema, quoteSchema } from "./orders.schema.js";
-import { isQaIdempotencyKey, isQaNotes, isQaOrder, QA_NOTES_PREFIX } from "./qa-order.js";
-import { cancelPendingPrints, processCheckoutPrint, queueCheckoutIntent } from "../printing/print.service.js";
-import { ensurePrintStorage } from "../printing/print-schema.js";
+import { isQaIdempotencyKey, isQaNotes, QA_NOTES_PREFIX } from "./qa-order.js";
+import { cancelPendingPrints, queueConfirmedPrint } from "../printing/print.service.js";
 import { ensureDiscountStorage } from "../discounts/discount-schema.js";
 
 type CartItem = z.infer<typeof cartItemSchema>;
@@ -193,15 +192,6 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
       })
     : null;
   const trackingToken = newToken();
-  let queuePrint = !qaOrder;
-  if (queuePrint) {
-    try {
-      await ensurePrintStorage();
-    } catch (error) {
-      queuePrint = false;
-      console.warn("[print] storage unavailable", error instanceof Error ? error.message : "failed");
-    }
-  }
 
   try {
     const order = await prisma.$transaction(async (tx) => {
@@ -339,20 +329,16 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
           payload: JSON.parse(JSON.stringify({ eventId: randomUUID(), order: presentOrder(created), qa: qaOrder })),
         },
       });
-      if (queuePrint) await queueCheckoutIntent(tx, created.id);
       return created;
     });
 
     const duplicate = Boolean(input.idempotencyKey && order.trackingTokenHash !== hashToken(trackingToken));
-    if (!isQaOrder(order)) {
-      try {
-        await processCheckoutPrint(order.id);
-      } catch (error) {
-        console.warn("[print] checkout", error instanceof Error ? error.message : "failed");
-      }
-    }
     // Still publish so admin polling sees QA orders; kitchen SMS/email is not used.
     if (!duplicate) schedulePublish();
+    // The owner's printer runs without the admin portal. A repeated checkout does not print again.
+    await queueConfirmedPrint(order.id).catch((error) => {
+      console.warn("[print] order", error instanceof Error ? error.message : "failed");
+    });
     return { ...presentOrder(order), trackingToken: duplicate ? undefined : trackingToken, qa: qaOrder };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && input.idempotencyKey) {
@@ -361,13 +347,9 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
         include: orderInclude,
       });
       if (existing) {
-        if (!isQaOrder(existing)) {
-          try {
-            await processCheckoutPrint(existing.id);
-          } catch (printError) {
-            console.warn("[print] checkout", printError instanceof Error ? printError.message : "failed");
-          }
-        }
+        await queueConfirmedPrint(existing.id).catch((error) => {
+          console.warn("[print] order", error instanceof Error ? error.message : "failed");
+        });
         return { ...presentOrder(existing), trackingToken: undefined };
       }
     }
@@ -430,6 +412,9 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
     const current = await prisma.order.findUnique({ where: { id: orderId }, include: orderInclude });
     if (!current) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
     await settleInvoice(orderId, status);
+    await queueConfirmedPrint(orderId).catch((error) => {
+      console.warn("[print] confirm", error instanceof Error ? error.message : "failed");
+    });
     return presentOrder(current);
   }
   if (!canTransitionOrderStatus(existing.status, status)) {
@@ -473,6 +458,9 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
   });
   schedulePublish();
   await settleInvoice(order.id, status);
+  await queueConfirmedPrint(order.id).catch((error) => {
+    console.warn("[print] confirm", error instanceof Error ? error.message : "failed");
+  });
   return presentOrder(order);
 }
 

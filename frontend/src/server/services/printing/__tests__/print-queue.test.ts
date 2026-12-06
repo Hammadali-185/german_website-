@@ -12,6 +12,7 @@ const {
   invoiceForPrintClaim,
   jobDocument,
   processCheckoutPrint,
+  queueConfirmedPrint,
   queueTestPage,
   recordPrinters,
   recoverAbandonedJobs,
@@ -61,10 +62,10 @@ const sample = {
   ],
 };
 
-async function makeOrder(notes: string) {
+async function makeOrder(notes: string, status: "PENDING" | "ACCEPTED" = "ACCEPTED") {
   const order = await prisma.order.create({
     data: {
-      status: "PENDING",
+      status,
       fulfillment: "DELIVERY",
       customerFirstName: "Jörg",
       customerLastName: "Maß",
@@ -128,6 +129,19 @@ describe("automatic invoice print queue", () => {
     expect(a4.subarray(0, 4).toString()).toBe("%PDF");
   });
 
+  it("prints a placed order once, without an admin status change", async () => {
+    const pending = await makeOrder("placed", "PENDING");
+    const first = await queueConfirmedPrint(pending.id);
+    const second = await queueConfirmedPrint(pending.id);
+    expect(first).toMatchObject({ invoiceId: expect.any(String) });
+    expect(second).toMatchObject({ skipped: "done" });
+    expect(await prisma.invoice.count({ where: { orderId: pending.id } })).toBe(1);
+    expect(await prisma.printJob.count({ where: { orderId: pending.id, dedupeKey: "AUTO" } })).toBe(1);
+    await prisma.order.update({ where: { id: pending.id }, data: { status: "ACCEPTED" } });
+    expect(await queueConfirmedPrint(pending.id)).toMatchObject({ skipped: "done" });
+    expect(await prisma.printJob.count({ where: { orderId: pending.id, dedupeKey: "AUTO" } })).toBe(1);
+  });
+
   it("queues one automatic job after the order exists and does not duplicate it", async () => {
     const order = await makeOrder("print queue");
     const started = performance.now();
@@ -143,6 +157,54 @@ describe("automatic invoice print queue", () => {
     const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId: order.id } });
     expect(invoice.number).toMatch(/^RE-/);
     console.log("PRINT_QUEUE_MS", JSON.stringify({ invoiceAndJob: Math.round(elapsed) }));
+  });
+
+  it("does not queue a new job while automatic printing is off, and keeps an existing job", async () => {
+    const queued = await makeOrder("already queued");
+    await queueConfirmedPrint(queued.id);
+    const existing = await prisma.printJob.findFirstOrThrow({ where: { orderId: queued.id, dedupeKey: "AUTO" } });
+    try {
+      await updatePrintSettings({ autoPrint: false, defaultPrinterId: null });
+      const held = await makeOrder("printing off");
+      const result = await queueConfirmedPrint(held.id);
+      expect(result).toMatchObject({ invoiceId: expect.any(String) });
+      expect(await prisma.invoice.count({ where: { orderId: held.id } })).toBe(1);
+      expect(await prisma.printJob.count({ where: { orderId: held.id } })).toBe(0);
+      expect((await prisma.printJob.findUnique({ where: { id: existing.id } }))?.status).toBe("PENDING");
+      await updatePrintSettings({ autoPrint: true, defaultPrinterId: null });
+      expect(await queueConfirmedPrint(held.id)).toMatchObject({ skipped: "done" });
+      expect(await prisma.printJob.count({ where: { orderId: held.id } })).toBe(0);
+      expect(await prisma.invoice.count({ where: { orderId: held.id } })).toBe(1);
+    } finally {
+      await updatePrintSettings({ autoPrint: true, defaultPrinterId: null });
+    }
+  });
+
+  it("sends the job to the connected printer and skips print-to-pdf", async () => {
+    const created = await createPrintAgent("Theke");
+    agentIds.push(created.agent.id);
+    try {
+      await updatePrintSettings({ autoPrint: true, defaultPrinterId: null });
+      await recordPrinters(created.agent.id, [{ name: "Microsoft Print to PDF", online: true, preferred: true }]);
+      const order = await makeOrder("connected printer");
+      await queueConfirmedPrint(order.id);
+      expect(await claimNextJob(created.agent.id)).toMatchObject({ waiting: "NO_PRINTER" });
+      await recordPrinters(created.agent.id, [
+        { name: "Microsoft Print to PDF", online: true },
+        { name: "Küchendrucker", online: true, preferred: true },
+      ]);
+      await prisma.printJob.updateMany({
+        where: { status: "PENDING", NOT: { orderId: order.id } },
+        data: { status: "FAILED", lastError: "Testisolation." },
+      });
+      const claimed = await claimNextJob(created.agent.id);
+      expect(claimed.job?.printerName).toBe("Küchendrucker");
+      expect(claimed.job?.id).toBeTruthy();
+      const saved = await prisma.printJob.findFirstOrThrow({ where: { orderId: order.id, dedupeKey: "AUTO" }, include: { printer: true } });
+      expect(saved.printer?.windowsName).toBe("Küchendrucker");
+    } finally {
+      await updatePrintSettings({ autoPrint: true, defaultPrinterId: null });
+    }
   });
 
   it("leaves the order invoice queued when no printer is selected", async () => {

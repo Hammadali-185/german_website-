@@ -1,6 +1,6 @@
 # Automatic invoice printing
 
-The website cannot open the printer attached to the restaurant PC. Checkout saves the order, writes a durable print intent in the same database transaction, then creates the invoice and one print job. A Windows program in the restaurant pulls that job over HTTPS and hands the PDF to the installed Windows printer. The customer is not waiting on that printer.
+The website cannot open the printer attached to the owner's PC. Checkout saves the order and shows it in the admin portal. The same placement creates the invoice and one print job. The owner does not have to open the portal. A Windows program on the owner's PC pulls that job over HTTPS and hands the PDF to the printer connected there. The customer is not waiting on that printer.
 
 Automatic printing is on from the start. An administrator can turn it off under **Admin → Drucker** and turn it back on later.
 
@@ -16,17 +16,21 @@ There is no VAT rate and no tax number in the restaurant settings unless the own
 
 ```text
 Checkout
-  → order transaction, including one PrintIntent
-  → response is not tied to the printer
-  → processCheckoutPrint issues the invoice and, when auto-print is on, one PrintJob
+  → saves the order and shows it in the admin portal
+  → one PrintIntent, one invoice, and, when automatic printing is on, one PrintJob
+  → the admin portal does not have to be open
+  → a later status change does not create a second job
 Windows agent
-  → heartbeat lists installed printers
+  → heartbeat lists installed printers (bearer token, not a browser cookie)
+  → selects the connected printer automatically
   → claims the oldest pending job
-  → downloads the PDF
+  → opens the existing A4 invoice page
+  → Edge writes a PDF of that page
   → pdf-to-printer / SumatraPDF submits it to the named Windows printer
   → reports SUBMITTED, or PRINTED only if the spooler reports completion
 Admin → Drucker
-  → polls every 20 seconds
+  → the automatic-printing switch applies to new confirmed orders
+  → turning it off leaves existing invoices and queued jobs in place
 ```
 
 `SUBMITTED` means Windows accepted the document. `PRINTED` means the Windows spooler reported completion. Neither status proves that a person saw paper come out. The spooler cannot promise exactly-once physical output. Jobs are deduplicated in the database; a crash can still produce a second Windows spooler entry, which an administrator can see and retry deliberately.
@@ -42,7 +46,7 @@ The running Next.js app also applies the same SQL from `ensurePrintStorage()` th
 | `PrintSettings` | `autoPrint` starts on. The admin can turn it off. Jobs use the existing A4 invoice. |
 | `PrintAgent` | Restaurant computer. Only the SHA-256 of the token is stored |
 | `PrintDevice` | A Windows printer name reported by that computer |
-| `PrintIntent` | One row per order, written inside the order transaction |
+| `PrintIntent` | One row per placed order. The admin portal does not have to be open |
 | `PrintJob` | `PENDING`, `PROCESSING`, `SUBMITTED`, `PRINTED`, `FAILED` |
 
 `PrintJob (invoiceId, dedupeKey)` is unique. The automatic job uses `AUTO`. A reprint uses `REPRINT:<id>`. A test page has no invoice.
@@ -53,7 +57,11 @@ QA orders (`[PB-QA]` or idempotency `pb-qa-`) do not create a print intent.
 
 ## Print queue
 
-`queueCheckoutIntent` runs inside the order transaction. After commit, `processCheckoutPrint` issues the invoice even while the order is still `PENDING`, then creates the automatic job only when auto-print is on. A failure there is stored on the intent and does not fail checkout. The next agent claim or admin refresh drains unprocessed intents.
+`queueConfirmedPrint` runs when checkout saves the order. It issues the invoice, then creates the automatic job only when automatic printing is on. The same order keeps one `AUTO` intent and one `AUTO` job, so a repeated status update, an API retry, or an admin page refresh does not print it again. The print program on the owner's PC collects the job by itself. A failure is stored on the intent and does not cancel the order. The next checkout retry or agent claim can finish an intent that has not been marked processed.
+
+Turning automatic printing off does not delete invoices or jobs that are already queued. An order confirmed while the switch is off still gets its invoice, and turning the switch back on does not print that order afterwards.
+
+The agent uses the connected Windows printer on its own. Microsoft Print to PDF and other virtual queues are not chosen. An administrator can still pick a different physical printer under **Admin → Drucker**.
 
 Cancelling or rejecting an order stops jobs that are still `PENDING`. A job already claimed may still reach Windows.
 
@@ -67,7 +75,7 @@ The agent is plain Node.js. It does not open a browser. It only makes outbound H
 
 Printer discovery uses `Get-Printer`. PDF submission uses the `pdf-to-printer` package, which drives SumatraPDF against the Windows printer driver. USB and network printers both work when Windows already has a driver for them. The program does not contain a driver for a specific printer model.
 
-The agent opens `/agent-invoice/{jobId}` and prints that page. The page renders `InvoiceDocument` with the same A4 print rules as **Rechnungen → Drucken**. It does not resize the invoice or build a separate 80 mm layout. Edge writes a PDF of that page, and the Windows printer driver receives that PDF.
+The agent opens `/agent-invoice/{jobId}` and prints that page. The page renders `InvoiceDocument` with the same A4 print rules as **Rechnungen → Drucken**. It does not resize the invoice or build a separate 80 mm layout. Edge writes a PDF of that page, and the Windows printer driver receives that PDF. Edge is given a short time budget so an open connection cannot hold the print. If the driver does not accept the file within 25 seconds, the job is marked failed and can be retried. A driver that opens a save dialog, such as Microsoft Print to PDF, is not a silent restaurant printer.
 
 ### Install
 
@@ -135,7 +143,7 @@ Administrators can choose the default printer and turn automatic printing on or 
 
 ## Security
 
-- Agent routes are `/api/print-agent/*` and require `Authorization: Bearer pbpa_...`.
+- Agent routes are `/api/print-agent/*` and require `Authorization: Bearer pbpa_...`. They do not use the browser CSRF cookie. The bearer token is the credential.
 - Tokens are random, stored as SHA-256, shown once, and can be rotated or revoked.
 - A job document is returned only to the agent that claimed it, and only with the claim token.
 - Agent requests are rate-limited per IP and per agent.
