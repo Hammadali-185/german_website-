@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import { formatEuro, formatGermanDate } from "@/lib/format";
 import { startPolling } from "@/lib/order-sync-client";
 import { orderCode } from "@pizzablitz/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { InvoiceDocument, type InvoiceView } from "./InvoiceDocument";
 
 type ListedInvoice = InvoiceView & { printStatus?: { status: string; statusLabel: string; lastError: string | null } | null };
@@ -29,6 +29,7 @@ export function InvoiceDesk() {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<ListResponse | null>(null);
   const [selected, setSelected] = useState<InvoiceView | null>(null);
+  const selectedRef = useRef<HTMLElement>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [reference, setReference] = useState("");
@@ -64,6 +65,11 @@ export function InvoiceDesk() {
     const invoice = await api<InvoiceView>(`/api/admin/invoices/${id}`);
     setSelected(invoice);
   }
+
+  useEffect(() => {
+    if (!selected) return;
+    selectedRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [selected]);
 
   async function downloadPdf(invoice: InvoiceView) {
     const response = await fetch(`/api/admin/invoices/${invoice.id}/pdf`, { credentials: "include" });
@@ -171,7 +177,7 @@ export function InvoiceDesk() {
           <option value="customer">Kunde</option>
         </select>
       </form>
-      <div className="overflow-x-auto rounded-2xl border border-forest/10 bg-white">
+      <div className="min-w-0 overflow-x-auto rounded-2xl border border-forest/10 bg-white">
         <table className="min-w-[860px] w-full text-left text-sm">
           <thead className="border-b border-forest/10 text-mute">
             <tr>
@@ -215,7 +221,7 @@ export function InvoiceDesk() {
         <button className="rounded-full border border-forest/15 px-3 py-1" type="button" disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Weiter</button>
       </div>
       {selected ? (
-        <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]">
+        <section ref={selectedRef} className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <InvoiceDocument invoice={selected} />
           <aside className="space-y-3 rounded-2xl border border-forest/10 bg-white p-4 text-sm">
             <p className="font-medium">Aktionen</p>

@@ -158,7 +158,7 @@ export function CartDrawer() {
   }, [isOpen]);
   if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 z-50 lg:hidden">
+    <div className="fixed inset-0 z-50">
       <button type="button" className="absolute inset-0 bg-ink/40" aria-label="Schließen" onClick={() => setOpen(false)} />
       <div className="absolute inset-y-0 right-0 h-dvh w-full shadow-card sm:max-w-md">
         <CartPanel onClose={() => setOpen(false)} />

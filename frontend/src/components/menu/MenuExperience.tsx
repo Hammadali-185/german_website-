@@ -57,7 +57,7 @@ export function MenuExperience({
   }
 
   return (
-    <div className="mx-auto grid min-w-0 max-w-7xl gap-5 px-4 py-6 sm:px-6 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8 lg:py-10 xl:grid-cols-[14rem_minmax(0,1fr)_20rem] xl:gap-10">
+    <div className="mx-auto grid min-w-0 max-w-7xl gap-5 px-4 py-6 sm:px-6 lg:grid-cols-[11rem_minmax(0,1fr)_17rem] lg:gap-6 lg:py-10 xl:grid-cols-[14rem_minmax(0,1fr)_20rem] xl:gap-10">
       <aside className="min-w-0 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto">
         <div className="-mx-4 flex snap-x gap-2 overflow-x-auto px-4 pb-2 lg:mx-0 lg:grid lg:snap-none lg:gap-1.5 lg:overflow-visible lg:px-0">
           <button type="button" aria-pressed={active === ""} onClick={() => chooseCategory("")} className={`inline-flex min-h-10 shrink-0 snap-start items-center rounded-full px-3.5 text-sm lg:min-h-11 lg:justify-start lg:rounded-xl lg:px-3.5 ${active === "" ? "bg-forest text-cream" : "bg-white shadow-sm"}`}>
@@ -82,7 +82,7 @@ export function MenuExperience({
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Gericht oder Nummer suchen" className="h-11 min-w-0 w-full bg-transparent text-base outline-none lg:h-12" />
         </div>
         {filtered.length === 0 ? <p className="rounded-2xl bg-white p-6 text-sm text-mute">Keine Gerichte für diese Auswahl.</p> : null}
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-2 lg:gap-5 xl:grid-cols-3">
           {filtered.map((product) => (
             <article key={product.id} className="group flex min-w-0 flex-col overflow-hidden rounded-2xl bg-white shadow-card transition duration-200 active:scale-[0.99] hover:-translate-y-0.5 lg:rounded-3xl">
               <button type="button" onClick={() => setSelected(product)} className="flex w-full min-w-0 flex-row text-left sm:flex-col">
@@ -111,7 +111,7 @@ export function MenuExperience({
           ))}
         </div>
       </section>
-      <aside className="sticky top-24 hidden h-[calc(100vh-7rem)] overflow-hidden rounded-2xl shadow-card xl:block xl:rounded-3xl">
+      <aside className="sticky top-24 hidden h-[calc(100vh-7rem)] overflow-hidden rounded-2xl shadow-card lg:block xl:rounded-3xl">
         <CartPanel />
       </aside>
       {selected ? <ProductDialog product={selected} onClose={() => setSelected(null)} /> : null}

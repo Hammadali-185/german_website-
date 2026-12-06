@@ -3,7 +3,7 @@
 import { api } from "@/lib/api";
 import { formatEuro } from "@/lib/format";
 import { ADMIN_STATUS_OPTIONS, adminStatusChoices, statusLabel } from "@pizzablitz/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Queue = "all" | "pending" | "active" | "completed" | "rejected" | "cancelled";
 
@@ -113,6 +113,8 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
   const [data, setData] = useState<Page | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<DeskOrder | null>(null);
+  const [detailError, setDetailError] = useState("");
+  const detailRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -143,13 +145,24 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
   }, [mode, q, status, fulfillment, from, to, sort, queue, page, refreshKey]);
 
   useEffect(() => {
-    if (!selectedId) { setSelected(null); return; }
+    if (!selectedId) { setSelected(null); setDetailError(""); return; }
     let cancelled = false;
+    setDetailError("");
     api<DeskOrder>(`/api/admin/orders/${selectedId}`)
       .then((order) => { if (!cancelled) setSelected(order); })
-      .catch(() => { if (!cancelled) setSelected(null); });
+      .catch((caught) => {
+        if (!cancelled) {
+          setSelected(null);
+          setDetailError(caught instanceof Error ? caught.message : "The order could not be opened.");
+        }
+      });
     return () => { cancelled = true; };
   }, [selectedId, refreshKey]);
+
+  useEffect(() => {
+    if (!selectedId || !window.matchMedia("(max-width: 1023px)").matches) return;
+    detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [selectedId, selected, detailError]);
 
   async function updateStatus(id: string, nextStatus: string) {
     setError("");
@@ -254,8 +267,8 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
       ) : null}
       {error ? <p className="rounded-xl bg-white p-4 text-sm text-[#C8102E]">{error}</p> : null}
       {loading && !data ? <p className="text-sm text-neutral-500">Wird geladen…</p> : null}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-sm">
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-sm">
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-neutral-200 text-neutral-500">
               <tr>
@@ -277,7 +290,9 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
           </table>
           {data && !data.items.length ? <p className="p-6 text-sm text-neutral-500">Keine Einträge für diese Auswahl.</p> : null}
         </div>
-        <OrderDetail order={selected} onStatus={updateStatus} onCollect={collectCash} onVerifyPaypal={verifyPaypal} onFailPaypal={failPaypal} />
+        <div ref={detailRef} className="min-w-0 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
+          <OrderDetail order={selected} error={detailError} onStatus={updateStatus} onCollect={collectCash} onVerifyPaypal={verifyPaypal} onFailPaypal={failPaypal} />
+        </div>
       </div>
       <div className="flex items-center justify-between text-sm">
         <p className="text-neutral-500">{data ? `${data.total} Einträge` : ""}</p>
@@ -293,18 +308,20 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
 
 function OrderDetail({
   order,
+  error = "",
   onStatus,
   onCollect,
   onVerifyPaypal,
   onFailPaypal,
 }: {
   order: DeskOrder | null;
+  error?: string;
   onStatus: (id: string, status: string) => Promise<void>;
   onCollect: (id: string) => Promise<void>;
   onVerifyPaypal: (id: string) => Promise<void>;
   onFailPaypal: (id: string) => Promise<void>;
 }) {
-  if (!order) return <aside className="rounded-xl border border-dashed border-neutral-300 bg-white p-4 text-sm text-neutral-500">Bestellung auswählen, um die Details zu sehen.</aside>;
+  if (!order) return <aside className="rounded-xl border border-dashed border-neutral-300 bg-white p-4 text-sm text-neutral-500">{error || "Bestellung auswählen, um die Details zu sehen."}</aside>;
   const paypal = order.paypalPayment;
   const payment = order.payment;
   return (

@@ -6,7 +6,6 @@ import { LogOut, Menu, PanelLeft, Store, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { adminNavGroups, findAdminNavItem, type AdminSection } from "./adminNav";
-import { AdminPlaceholder } from "./AdminPlaceholder";
 import { CatalogDesk } from "./CatalogDesk";
 import { ContactDesk } from "./ContactDesk";
 import { CouponDesk } from "./CouponDesk";
@@ -225,7 +224,6 @@ export function AdminDashboard() {
                         {collapsed ? null : (
                           <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
                             <span className="truncate">{item.label}</span>
-                            {!item.ready ? <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] uppercase tracking-[0.08em] text-cream/55">Folgt</span> : null}
                           </span>
                         )}
                       </button>
@@ -265,7 +263,7 @@ export function AdminDashboard() {
           <aside className="relative h-full w-80 bg-forest">{sidebar}</aside>
         </div>
       ) : null}
-      <div className={collapsed ? "lg:pl-[4.5rem]" : "lg:pl-72"}>
+      <div className={collapsed ? "min-w-0 lg:pl-[4.5rem]" : "min-w-0 lg:pl-72"}>
         <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-3 border-b border-forest/10 bg-cream/90 px-4 backdrop-blur">
           <button type="button" className="grid h-10 w-10 place-items-center rounded-xl border border-forest/10 bg-white lg:hidden" aria-label="Menü" onClick={() => setMobileOpen(true)}>
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -308,7 +306,7 @@ export function AdminDashboard() {
             </Link>
           </div>
         </header>
-        <main className="px-4 py-6 sm:px-6">
+        <main className="min-w-0 px-4 py-6 sm:px-6">
           {error ? <p className="mb-4 rounded-2xl border border-brand/20 bg-white p-4 text-sm text-brand">{error}</p> : null}
           {section === "dashboard" ? <DashboardHome refreshKey={refreshKey} live={live} /> : null}
           {section === "sales-orders" ? <OrderDesk mode="orders" refreshKey={refreshKey} freshIds={freshIds} /> : null}
@@ -324,7 +322,6 @@ export function AdminDashboard() {
           {section === "coupons" ? <CouponDesk refreshKey={refreshKey} /> : null}
           {section === "discounts" ? <DiscountDesk /> : null}
           {section === "offers" ? <OffersDesk refreshKey={refreshKey} /> : null}
-          {section === "extensions-modules" ? <StatusDesk mode="extensions" /> : null}
           {section === "extensions-payments" ? <StatusDesk mode="connections" /> : null}
           {section === "system-contact" ? <ContactDesk refreshKey={refreshKey} /> : null}
           {section === "catalog-areas" ? <AreasPanel areas={areas} /> : null}
@@ -359,7 +356,6 @@ export function AdminDashboard() {
               onSaveRestaurant={() => api("/api/admin/restaurant", { method: "PATCH", body: JSON.stringify({ holidayMode, pickupMinimumCents: pickupMinimum, preparationMinutes, deliveryMinutesPerKm }) })}
             />
           ) : null}
-          {!activeItem?.ready ? <AdminPlaceholder section={section} /> : null}
         </main>
       </div>
     </div>

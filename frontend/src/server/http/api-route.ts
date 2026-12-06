@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { User } from "@prisma/client";
-import { CSRF_COOKIE, issueCsrf, readCookie } from "@/server/auth/cookies";
+import { CSRF_COOKIE, readCookie } from "@/server/auth/cookies";
 import { assertAdmin, assertUser, loadSessionUser } from "@/server/auth/session";
 import { handleRouteError } from "@/server/http/respond";
 import { HttpError } from "@/server/utils/http";
@@ -40,9 +40,7 @@ export function apiRoute(
       if (options.auth === "user") user = assertUser(user);
       if (options.auth === "admin") user = assertAdmin(user);
       const rawParams = context?.params ? await context.params : {};
-      const response = await handler({ req, params: rawParams, user });
-      if (!(await readCookie(CSRF_COOKIE))) issueCsrf(response);
-      return response;
+      return handler({ req, params: rawParams, user });
     } catch (error) {
       return handleRouteError(error);
     }

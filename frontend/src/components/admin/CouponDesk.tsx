@@ -66,7 +66,7 @@ export function CouponDesk({ refreshKey = 0 }: { refreshKey?: number }) {
   }
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="space-y-4">
         <form
           className="grid gap-2 rounded-2xl border border-forest/10 bg-white p-4 shadow-[0_12px_40px_rgba(16,36,28,0.06)] md:grid-cols-4"

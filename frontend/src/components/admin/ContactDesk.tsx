@@ -36,7 +36,7 @@ export function ContactDesk({ refreshKey = 0 }: { refreshKey?: number }) {
   const active = items.find((item) => item.id === selected) ?? null;
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
+    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
       <section className="overflow-hidden rounded-2xl border border-forest/10 bg-white shadow-[0_12px_40px_rgba(16,36,28,0.06)]">
         <div className="border-b border-forest/10 px-5 py-4">
           <h1 className="font-display text-3xl leading-none">Kontakt</h1>
@@ -61,7 +61,7 @@ export function ContactDesk({ refreshKey = 0 }: { refreshKey?: number }) {
           {!items.length && !error ? <p className="px-5 py-8 text-sm text-mute">Keine Nachrichten vorhanden.</p> : null}
         </div>
       </section>
-      <aside className="rounded-2xl border border-forest/10 bg-white p-5 shadow-[0_12px_40px_rgba(16,36,28,0.06)]">
+      <aside className="min-w-0 rounded-2xl border border-forest/10 bg-white p-5 shadow-[0_12px_40px_rgba(16,36,28,0.06)] lg:sticky lg:top-20">
         <h2 className="font-display text-2xl leading-none">Nachricht</h2>
         {active ? (
           <div className="mt-4 space-y-3 text-sm">

@@ -50,8 +50,8 @@ export function CustomerDesk({ refreshKey = 0 }: { refreshKey?: number }) {
 
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / (data?.pageSize ?? 20)));
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-      <div className="space-y-4">
+    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="min-w-0 space-y-4">
         <div className="flex flex-wrap gap-2">
           <input value={q} onChange={(event) => { setQ(event.target.value); setPage(1); }} placeholder="Name, Telefon, E-Mail" className="rounded-lg border border-neutral-200 px-3 py-2" />
           <select value={sort} onChange={(event) => { setSort(event.target.value); setPage(1); }} className="rounded-lg border border-neutral-200 px-2 py-2">
@@ -63,7 +63,7 @@ export function CustomerDesk({ refreshKey = 0 }: { refreshKey?: number }) {
           </select>
         </div>
         {error ? <p className="text-sm text-[#C8102E]">{error}</p> : null}
-        <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-sm">
+        <div className="min-w-0 overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-sm">
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-neutral-200 text-neutral-500"><tr><th className="p-3">Kunde</th><th>Telefon</th><th>E-Mail</th><th>Bestellungen</th><th>Ausgaben</th><th>Zuletzt</th></tr></thead>
             <tbody>
@@ -90,7 +90,7 @@ export function CustomerDesk({ refreshKey = 0 }: { refreshKey?: number }) {
           </div>
         </div>
       </div>
-      <aside className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
+      <aside className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
         {selected ? (
           <>
             <h2 className="font-display text-2xl">{selected.firstName} {selected.lastName}</h2>
