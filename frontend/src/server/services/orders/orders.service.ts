@@ -194,147 +194,156 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
   const trackingToken = newToken();
 
   try {
-    const order = await prisma.$transaction(async (tx) => {
-      if (input.idempotencyKey) {
-        const existing = await tx.order.findUnique({
-          where: { idempotencyKey: input.idempotencyKey },
+    // Keep the interactive transaction short: order + payment (+ coupon) only.
+    // Notifications/outbox run after commit so Neon/PgBouncer cannot kill the write mid-flight (P2028).
+    const order = await prisma.$transaction(
+      async (tx) => {
+        if (input.idempotencyKey) {
+          const existing = await tx.order.findUnique({
+            where: { idempotencyKey: input.idempotencyKey },
+            include: orderInclude,
+          });
+          if (existing) return existing;
+        }
+        const coupon = input.couponCode?.trim()
+          ? await reserveCoupon(tx, {
+              code: input.couponCode,
+              subtotalCents: priced.subtotalCents,
+              userId,
+              phone: input.customer.phone,
+              email: input.customer.email,
+            })
+          : null;
+        const discountCents = coupon?.discountCents ?? 0;
+        const totalCents = priced.subtotalCents - discountCents + allowance.decision.deliveryFeeCents;
+        if (totalCents < 0) throw new HttpError(400, "Der Gutschein macht die Bestellung ungültig.", "COUPON");
+
+        return tx.order.create({
+          data: {
+            userId,
+            idempotencyKey: input.idempotencyKey,
+            trackingTokenHash: hashToken(trackingToken),
+            fulfillment: input.fulfillment,
+            customerFirstName: input.customer.firstName,
+            customerLastName: input.customer.lastName,
+            customerEmail: input.customer.email ? input.customer.email.toLowerCase() : null,
+            customerPhone: input.customer.phone,
+            street: input.fulfillment === "DELIVERY" ? input.address.street : restaurant!.street,
+            postalCode: input.fulfillment === "DELIVERY" ? input.address.postalCode : restaurant!.postalCode,
+            city: input.fulfillment === "DELIVERY" ? input.address.city : restaurant!.city,
+            latitude: input.fulfillment === "DELIVERY" ? latitude ?? null : restaurant!.latitude,
+            longitude: input.fulfillment === "DELIVERY" ? longitude ?? null : restaurant!.longitude,
+            distanceKm: allowance.distanceKm,
+            deliveryAreaId: allowance.areaId,
+            notes: input.notes,
+            subtotalCents: priced.subtotalCents,
+            discountCents,
+            productDiscountCents: priced.productDiscountCents,
+            couponCode: coupon?.couponCode ?? null,
+            couponSummary: coupon?.couponSummary ?? null,
+            deliveryFeeCents: allowance.decision.deliveryFeeCents,
+            totalCents,
+            minimumOrderCents: allowance.decision.minimumOrderCents,
+            promisedAt,
+            items: {
+              create: priced.lines.map((line) => ({
+                sku: line.variant.product.sku,
+                productName: line.variant.product.name,
+                variantLabel: line.variant.label,
+                variantDetail: line.variant.detail,
+                unitPriceCents: line.priced.unitPriceCents,
+                originalUnitPriceCents: line.original.unitPriceCents,
+                discountPercent: line.discountPercent,
+                productDiscountCents: line.productDiscountCents,
+                quantity: line.quantity,
+                lineTotalCents: line.priced.lineTotalCents,
+                customizationJson: {
+                  choices: line.selectedChoices.map((choice) => ({
+                    group: choice.groupName,
+                    label: choice.label,
+                    priceCents: choice.priceCents,
+                  })),
+                  extras: (() => {
+                    let freeUsed = 0;
+                    return line.extras.map((extra) => {
+                      const counts = extraCountsTowardIncluded(extra.extra.name);
+                      const included = counts && freeUsed < line.variant.includedExtraCount;
+                      if (included) freeUsed += 1;
+                      return {
+                        name: extra.extra.name,
+                        priceCents: extra.priceCents,
+                        included,
+                      };
+                    });
+                  })(),
+                },
+              })),
+            },
+            payment: {
+              create: {
+                method: input.paymentMethod,
+                status: input.paymentMethod === "PAYPAL" ? "PENDING" : "UNPAID",
+              },
+            },
+            ...(coupon
+              ? {
+                  couponRedemption: {
+                    create: {
+                      couponId: coupon.couponId,
+                      codeSnapshot: coupon.couponCode,
+                      summary: coupon.couponSummary,
+                      discountCents: coupon.discountCents,
+                      customerKey: coupon.customerKey,
+                    },
+                  },
+                }
+              : {}),
+            statusEvents: { create: { status: "PENDING" } },
+          },
           include: orderInclude,
         });
-        if (existing) return existing;
-      }
-      const coupon = input.couponCode?.trim()
-        ? await reserveCoupon(tx, {
-            code: input.couponCode,
-            subtotalCents: priced.subtotalCents,
-            userId,
-            phone: input.customer.phone,
-            email: input.customer.email,
-          })
-        : null;
-      const discountCents = coupon?.discountCents ?? 0;
-      const totalCents = priced.subtotalCents - discountCents + allowance.decision.deliveryFeeCents;
-      if (totalCents < 0) throw new HttpError(400, "Der Gutschein macht die Bestellung ungültig.", "COUPON");
-
-      const created = await tx.order.create({
-        data: {
-          userId,
-          idempotencyKey: input.idempotencyKey,
-          trackingTokenHash: hashToken(trackingToken),
-          fulfillment: input.fulfillment,
-          customerFirstName: input.customer.firstName,
-          customerLastName: input.customer.lastName,
-          customerEmail: input.customer.email ? input.customer.email.toLowerCase() : null,
-          customerPhone: input.customer.phone,
-          street: input.fulfillment === "DELIVERY" ? input.address.street : restaurant!.street,
-          postalCode: input.fulfillment === "DELIVERY" ? input.address.postalCode : restaurant!.postalCode,
-          city: input.fulfillment === "DELIVERY" ? input.address.city : restaurant!.city,
-          latitude: input.fulfillment === "DELIVERY" ? latitude ?? null : restaurant!.latitude,
-          longitude: input.fulfillment === "DELIVERY" ? longitude ?? null : restaurant!.longitude,
-          distanceKm: allowance.distanceKm,
-          deliveryAreaId: allowance.areaId,
-          notes: input.notes,
-          subtotalCents: priced.subtotalCents,
-          discountCents,
-          productDiscountCents: priced.productDiscountCents,
-          couponCode: coupon?.couponCode ?? null,
-          couponSummary: coupon?.couponSummary ?? null,
-          deliveryFeeCents: allowance.decision.deliveryFeeCents,
-          totalCents,
-          minimumOrderCents: allowance.decision.minimumOrderCents,
-          promisedAt,
-          items: {
-            create: priced.lines.map((line) => ({
-              sku: line.variant.product.sku,
-              productName: line.variant.product.name,
-              variantLabel: line.variant.label,
-              variantDetail: line.variant.detail,
-              unitPriceCents: line.priced.unitPriceCents,
-              originalUnitPriceCents: line.original.unitPriceCents,
-              discountPercent: line.discountPercent,
-              productDiscountCents: line.productDiscountCents,
-              quantity: line.quantity,
-              lineTotalCents: line.priced.lineTotalCents,
-              customizationJson: {
-                choices: line.selectedChoices.map((choice) => ({
-                  group: choice.groupName,
-                  label: choice.label,
-                  priceCents: choice.priceCents,
-                })),
-                extras: (() => {
-                  let freeUsed = 0;
-                  return line.extras.map((extra) => {
-                    const counts = extraCountsTowardIncluded(extra.extra.name);
-                    const included = counts && freeUsed < line.variant.includedExtraCount;
-                    if (included) freeUsed += 1;
-                    return {
-                      name: extra.extra.name,
-                      priceCents: extra.priceCents,
-                      included,
-                    };
-                  });
-                })(),
-              },
-            })),
-          },
-          payment: {
-            create: {
-              method: input.paymentMethod,
-              status: input.paymentMethod === "PAYPAL" ? "PENDING" : "UNPAID",
-            },
-          },
-          ...(coupon
-            ? {
-                couponRedemption: {
-                  create: {
-                    couponId: coupon.couponId,
-                    codeSnapshot: coupon.couponCode,
-                    summary: coupon.couponSummary,
-                    discountCents: coupon.discountCents,
-                    customerKey: coupon.customerKey,
-                  },
-                },
-              }
-            : {}),
-          statusEvents: { create: { status: "PENDING" } },
-        },
-        include: orderInclude,
-      });
-
-      const code = orderCode(created.publicNumber);
-      // QA orders stay visible in admin for lifecycle testing but skip customer push copy.
-      await tx.notification.create({
-        data: {
-          audience: "ADMIN",
-          orderId: created.id,
-          title: qaOrder ? `QA-Bestellung ${code}` : `Neue Bestellung ${code}`,
-          body: qaOrder
-            ? `[PB-QA] Testdaten — nicht zubereiten · ${created.customerFirstName} ${created.customerLastName}`
-            : `${created.customerFirstName} ${created.customerLastName} · ${created.customerPhone}`,
-        },
-      });
-      if (userId && !qaOrder) {
-        await tx.notification.create({
-          data: {
-            audience: "CUSTOMER",
-            userId,
-            orderId: created.id,
-            title: `Bestellung ${code}`,
-            body: customerStatusMessage("PENDING", created.fulfillment),
-          },
-        });
-      }
-      await tx.realtimeOutbox.create({
-        data: {
-          type: "order.created",
-          payload: JSON.parse(JSON.stringify({ eventId: randomUUID(), order: presentOrder(created), qa: qaOrder })),
-        },
-      });
-      return created;
-    });
+      },
+      { maxWait: 10_000, timeout: 20_000 },
+    );
 
     const duplicate = Boolean(input.idempotencyKey && order.trackingTokenHash !== hashToken(trackingToken));
-    // Still publish so admin polling sees QA orders; kitchen SMS/email is not used.
-    if (!duplicate) schedulePublish();
+    if (!duplicate) {
+      const code = orderCode(order.publicNumber);
+      await prisma.notification
+        .create({
+          data: {
+            audience: "ADMIN",
+            orderId: order.id,
+            title: qaOrder ? `QA-Bestellung ${code}` : `Neue Bestellung ${code}`,
+            body: qaOrder
+              ? `[PB-QA] Testdaten — nicht zubereiten · ${order.customerFirstName} ${order.customerLastName}`
+              : `${order.customerFirstName} ${order.customerLastName} · ${order.customerPhone}`,
+          },
+        })
+        .catch((error) => console.warn("[order] admin notification", error instanceof Error ? error.message : "failed"));
+      if (userId && !qaOrder) {
+        await prisma.notification
+          .create({
+            data: {
+              audience: "CUSTOMER",
+              userId,
+              orderId: order.id,
+              title: `Bestellung ${code}`,
+              body: customerStatusMessage("PENDING", order.fulfillment),
+            },
+          })
+          .catch((error) => console.warn("[order] customer notification", error instanceof Error ? error.message : "failed"));
+      }
+      await prisma.realtimeOutbox
+        .create({
+          data: {
+            type: "order.created",
+            payload: JSON.parse(JSON.stringify({ eventId: randomUUID(), order: presentOrder(order), qa: qaOrder })),
+          },
+        })
+        .catch((error) => console.warn("[order] outbox", error instanceof Error ? error.message : "failed"));
+      schedulePublish();
+    }
     // The owner's printer runs without the admin portal. A repeated checkout does not print again.
     await queueConfirmedPrint(order.id).catch((error) => {
       console.warn("[print] order", error instanceof Error ? error.message : "failed");
@@ -347,11 +356,18 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
         include: orderInclude,
       });
       if (existing) {
-        await queueConfirmedPrint(existing.id).catch((error) => {
-          console.warn("[print] order", error instanceof Error ? error.message : "failed");
+        await queueConfirmedPrint(existing.id).catch((printError) => {
+          console.warn("[print] order", printError instanceof Error ? printError.message : "failed");
         });
         return { ...presentOrder(existing), trackingToken: undefined };
       }
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2028") {
+      throw new HttpError(
+        503,
+        "Die Bestellung konnte gerade nicht gespeichert werden. Bitte erneut versuchen.",
+        "DB_TIMEOUT",
+      );
     }
     throw error;
   }
