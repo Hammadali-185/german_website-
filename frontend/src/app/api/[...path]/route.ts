@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { issueCsrf } from "@/server/auth/cookies";
+import { ensureCsrfOnResponse } from "@/server/auth/cookies";
 import { apiRoute } from "@/server/http/api-route";
 import { dispatchApi } from "@/server/http/dispatch-api";
 import { healthResponse } from "@/server/http/health-response";
@@ -54,8 +54,9 @@ export async function GET(req: NextRequest, context: RouteContext) {
   }
   if (join === "auth/csrf") {
     try {
+      const rotate = req.nextUrl.searchParams.get("rotate") === "1";
       const res = NextResponse.json({ csrfToken: "pending" });
-      const csrfToken = issueCsrf(res);
+      const csrfToken = await ensureCsrfOnResponse(res, { rotate });
       return NextResponse.json({ csrfToken }, { headers: res.headers });
     } catch (error) {
       console.error("[auth/csrf] failed", {

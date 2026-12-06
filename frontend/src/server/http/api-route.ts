@@ -40,7 +40,8 @@ export function apiRoute(
       if (options.auth === "user") user = assertUser(user);
       if (options.auth === "admin") user = assertAdmin(user);
       const rawParams = context?.params ? await context.params : {};
-      return handler({ req, params: rawParams, user });
+      // await so async handler rejections stay inside this try/catch
+      return await handler({ req, params: rawParams, user });
     } catch (error) {
       return handleRouteError(error);
     }

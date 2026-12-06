@@ -29,14 +29,34 @@ export function clearSessionCookie(res: NextResponse) {
   });
 }
 
-export function issueCsrf(res: NextResponse) {
-  const token = newToken();
+function setCsrfCookie(res: NextResponse, token: string) {
   res.cookies.set(CSRF_COOKIE, token, {
     ...base(),
     httpOnly: false,
     maxAge: 60 * 60 * 12,
   });
+}
+
+export function issueCsrf(res: NextResponse) {
+  const token = newToken();
+  setCsrfCookie(res, token);
   return token;
+}
+
+/**
+ * Prefer the request's existing CSRF cookie so concurrent /api/auth/csrf calls
+ * return the same token instead of overwriting each other.
+ * Pass rotate=true only when the client must deliberately mint a new value.
+ */
+export async function ensureCsrfOnResponse(res: NextResponse, options: { rotate?: boolean } = {}) {
+  if (!options.rotate) {
+    const existing = await readCookie(CSRF_COOKIE);
+    if (existing) {
+      setCsrfCookie(res, existing);
+      return existing;
+    }
+  }
+  return issueCsrf(res);
 }
 
 export async function readCookie(name: string) {

@@ -93,6 +93,8 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
   const [trackingToken, setTrackingToken] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const idempotencyKey = useRef(crypto.randomUUID());
+  const quotingLock = useRef(false);
+  const submittingLock = useRef(false);
   const [quoting, setQuoting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const busy = quoting || submitting;
@@ -151,7 +153,8 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
   }, []);
 
   async function review() {
-    if (busy) return;
+    if (quotingLock.current || submittingLock.current) return;
+    quotingLock.current = true;
     setQuoting(true);
     setError("");
     try {
@@ -178,12 +181,14 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Die Bestellung kann nicht berechnet werden.");
     } finally {
+      quotingLock.current = false;
       setQuoting(false);
     }
   }
 
   async function confirm() {
-    if (busy) return;
+    if (quotingLock.current || submittingLock.current) return;
+    submittingLock.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -223,6 +228,7 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
           : "Die Bestellung wurde nicht gespeichert. Deine Auswahl bleibt gespeichert — bitte erneut versuchen.",
       );
     } finally {
+      submittingLock.current = false;
       setSubmitting(false);
     }
   }

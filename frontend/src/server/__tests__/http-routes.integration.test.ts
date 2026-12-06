@@ -97,7 +97,21 @@ describe("HTTP Route Handlers — CSRF, cookies, auth, checkout, admin", () => {
         });
       }
       if (createdHourId) await prisma.openingHours.delete({ where: { id: createdHourId } });
-      if (orderKeys.length) await prisma.order.deleteMany({ where: { idempotencyKey: { in: orderKeys } } });
+      if (orderKeys.length) {
+        const orders = await prisma.order.findMany({
+          where: { idempotencyKey: { in: orderKeys } },
+          select: { id: true },
+        });
+        const orderIds = orders.map((order) => order.id);
+        if (orderIds.length) {
+          await prisma.printJob.deleteMany({ where: { orderId: { in: orderIds } } });
+          await prisma.printIntent.deleteMany({ where: { orderId: { in: orderIds } } });
+          await prisma.invoice.deleteMany({ where: { orderId: { in: orderIds } } });
+          await prisma.payment.deleteMany({ where: { orderId: { in: orderIds } } });
+          await prisma.orderItem.deleteMany({ where: { orderId: { in: orderIds } } });
+        }
+        await prisma.order.deleteMany({ where: { idempotencyKey: { in: orderKeys } } });
+      }
       if (sessionTokens.length) {
         await prisma.session.deleteMany({ where: { tokenHash: { in: sessionTokens.map(hashToken) } } });
       }

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { NextResponse, type NextRequest } from "next/server";
 import type { User } from "@prisma/client";
-import { clearSessionCookie, issueCsrf, readCookie, SESSION_COOKIE, setSessionCookie } from "@/server/auth/cookies";
+import { clearSessionCookie, ensureCsrfOnResponse, readCookie, SESSION_COOKIE, setSessionCookie } from "@/server/auth/cookies";
 import { assertAdmin, assertUser } from "@/server/auth/session";
 import { prisma } from "@/server/db/prisma";
 import { json } from "@/server/http/respond";
@@ -94,8 +94,9 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
   }
 
   if (method === "GET" && join === "auth/csrf") {
+    const rotate = req.nextUrl.searchParams.get("rotate") === "1";
     const res = NextResponse.json({ csrfToken: "pending" });
-    const csrfToken = issueCsrf(res);
+    const csrfToken = await ensureCsrfOnResponse(res, { rotate });
     return NextResponse.json({ csrfToken }, { headers: res.headers });
   }
 

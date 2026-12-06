@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { loadBackendEnv } from "./load-backend-env";
-import { clearRequestCookies, cookieHasFlag, requestCookies, setCookieHeaderLines } from "./http-cookie-jar";
+import { clearRequestCookies, cookieHasFlag, makeRequest, requestCookies, setCookieHeaderLines } from "./http-cookie-jar";
 
 loadBackendEnv();
 
@@ -64,6 +64,30 @@ describe("API routing smoke — health, csrf, products", () => {
     expect(cookieHasFlag(csrfLine!, "Secure")).toBe(true);
     expect(cookieHasFlag(csrfLine!, "HttpOnly")).toBe(false);
     expect(cookieHasFlag(csrfLine!, "SameSite=Lax")).toBe(true);
+  });
+
+  it("GET /api/auth/csrf reuses the existing cookie instead of reminting", async () => {
+    const first = await api.GET(new NextRequest("http://localhost/api/auth/csrf"), params(["auth", "csrf"]));
+    const firstBody = (await first.json()) as { csrfToken: string };
+    requestCookies.set(CSRF_COOKIE, firstBody.csrfToken);
+
+    const [second, third] = await Promise.all([
+      api.GET(makeRequest("GET", "http://localhost/api/auth/csrf"), params(["auth", "csrf"])),
+      api.GET(makeRequest("GET", "http://localhost/api/auth/csrf"), params(["auth", "csrf"])),
+    ]);
+    const secondBody = (await second.json()) as { csrfToken: string };
+    const thirdBody = (await third.json()) as { csrfToken: string };
+
+    expect(secondBody.csrfToken).toBe(firstBody.csrfToken);
+    expect(thirdBody.csrfToken).toBe(firstBody.csrfToken);
+
+    const rotated = await api.GET(
+      makeRequest("GET", "http://localhost/api/auth/csrf?rotate=1"),
+      params(["auth", "csrf"]),
+    );
+    const rotatedBody = (await rotated.json()) as { csrfToken: string };
+    expect(rotatedBody.csrfToken).toBeTruthy();
+    expect(rotatedBody.csrfToken).not.toBe(firstBody.csrfToken);
   });
 
   it("GET /api/products?full=true returns Neon catalog array", async () => {

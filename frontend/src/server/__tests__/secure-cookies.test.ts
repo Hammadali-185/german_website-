@@ -1,18 +1,28 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
 import { loadBackendEnv } from "./load-backend-env";
-import { cookieHasFlag, setCookieHeaderLines } from "./http-cookie-jar";
+import { clearRequestCookies, cookieHasFlag, requestCookies, setCookieHeaderLines } from "./http-cookie-jar";
 
 loadBackendEnv();
 
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) => {
+      const value = requestCookies.get(name);
+      return value === undefined ? undefined : { name, value };
+    },
+  }),
+}));
+
 const { resetEnvCache, secureCookies } = await import("@/server/config/env");
-const { clearSessionCookie, CSRF_COOKIE, issueCsrf, SESSION_COOKIE, setSessionCookie } =
+const { clearSessionCookie, CSRF_COOKIE, ensureCsrfOnResponse, issueCsrf, SESSION_COOKIE, setSessionCookie } =
   await import("@/server/auth/cookies");
 
 describe("SECURE_COOKIES Set-Cookie headers", () => {
   afterEach(() => {
     process.env.SECURE_COOKIES = "false";
     resetEnvCache();
+    clearRequestCookies();
   });
 
   it("emits Secure on session and CSRF cookies when SECURE_COOKIES=true", () => {
@@ -53,5 +63,16 @@ describe("SECURE_COOKIES Set-Cookie headers", () => {
     for (const line of lines.filter((entry) => entry.startsWith(`${SESSION_COOKIE}=`))) {
       expect(cookieHasFlag(line, "Secure")).toBe(false);
     }
+  });
+
+  it("ensureCsrfOnResponse reuses the request cookie unless rotate is set", async () => {
+    requestCookies.set(CSRF_COOKIE, "existing-csrf-token");
+    const reused = NextResponse.json({ ok: true });
+    await expect(ensureCsrfOnResponse(reused)).resolves.toBe("existing-csrf-token");
+
+    const rotated = NextResponse.json({ ok: true });
+    const next = await ensureCsrfOnResponse(rotated, { rotate: true });
+    expect(next).not.toBe("existing-csrf-token");
+    expect(next.length).toBeGreaterThan(8);
   });
 });
