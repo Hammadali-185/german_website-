@@ -228,22 +228,32 @@ export async function printingOverview() {
     settings,
     autoPrint: settings.autoPrint,
     paper: "A4",
-    agents: agents.map((agent) => ({
-      id: agent.id,
-      name: agent.name,
-      tokenPrefix: agent.tokenPrefix,
-      revokedAt: agent.revokedAt,
-      lastSeenAt: agent.lastSeenAt,
-      connected: Boolean(!agent.revokedAt && agent.lastSeenAt && now - agent.lastSeenAt.getTime() <= STALE_MS),
-      printers: agent.printers.map((printer) => ({
-        ...printer,
-        isDefault: printer.id === settings.defaultPrinterId,
-        connectionLabel:
-          !agent.revokedAt && agent.lastSeenAt && now - agent.lastSeenAt.getTime() <= STALE_MS && printer.online
-            ? "Verbunden"
-            : "Drucker nicht verbunden",
-      })),
-    })),
+    agents: agents.map((agent) => {
+      const fresh = Boolean(!agent.revokedAt && agent.lastSeenAt && now - agent.lastSeenAt.getTime() <= STALE_MS);
+      const physicalOnline = agent.printers.some((printer) => printer.online && isPhysicalPrinter(printer.windowsName));
+      let connectionState: "revoked" | "offline" | "online_no_printer" | "online" = "offline";
+      if (agent.revokedAt) connectionState = "revoked";
+      else if (fresh && physicalOnline) connectionState = "online";
+      else if (fresh) connectionState = "online_no_printer";
+      return {
+        id: agent.id,
+        name: agent.name,
+        tokenPrefix: agent.tokenPrefix,
+        revokedAt: agent.revokedAt,
+        lastSeenAt: agent.lastSeenAt,
+        connected: fresh,
+        connectionState,
+        printers: agent.printers.map((printer) => ({
+          ...printer,
+          physical: isPhysicalPrinter(printer.windowsName),
+          isDefault: printer.id === settings.defaultPrinterId,
+          connectionLabel:
+            fresh && printer.online
+              ? "Verbunden"
+              : "Drucker nicht verbunden",
+        })),
+      };
+    }),
     jobs: jobs.map(presentJob),
     counts: Object.fromEntries(counts.map((row) => [row.status, row._count._all])),
     statusLabels: PRINT_STATUS_LABEL,

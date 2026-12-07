@@ -1,0 +1,7 @@
+Pizza Blitz Drucker
+
+Dieses Programm verbindet den Kassen-PC mit dem Bestellsystem von Pizza Blitz
+und druckt Rechnungen auf dem lokalen Windows-Drucker.
+
+Es werden keine Kundendaten in der Installationsdatei gespeichert.
+Die Geräteanmeldung erfolgt über einen kurzlebigen Kopplungscode.

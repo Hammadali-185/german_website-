@@ -1,0 +1,153 @@
+:root {
+  --forest: #1f4d3a;
+  --cream: #f7f1e8;
+  --ink: #14201a;
+  --mute: #5d6b63;
+  --brand: #c8102e;
+  --card: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", Tahoma, sans-serif;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at top right, rgba(200, 16, 46, 0.12), transparent 40%),
+    linear-gradient(180deg, #e8f0eb 0%, var(--cream) 45%, #efe6d8 100%);
+  min-height: 100vh;
+}
+
+.shell {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 28px 20px 40px;
+}
+
+.hero {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.logo {
+  width: 84px;
+  height: 84px;
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(20, 32, 26, 0.18);
+}
+
+.eyebrow {
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-size: 11px;
+  color: var(--mute);
+}
+
+h1 {
+  margin: 4px 0 6px;
+  font-size: 28px;
+}
+
+.lede,
+.meta,
+.label {
+  color: var(--mute);
+}
+
+.lede {
+  margin: 0;
+  max-width: 36rem;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid rgba(31, 77, 58, 0.12);
+  border-radius: 18px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  box-shadow: 0 12px 40px rgba(16, 36, 28, 0.06);
+}
+
+.label {
+  margin: 0 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.value {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+}
+
+.code {
+  margin: 0 0 10px;
+  font-size: 36px;
+  letter-spacing: 0.18em;
+  font-family: Consolas, "Courier New", monospace;
+  color: var(--forest);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list li {
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(31, 77, 58, 0.08);
+}
+
+.list li:last-child {
+  border-bottom: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+button,
+.check {
+  font: inherit;
+}
+
+button {
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 16px;
+  cursor: pointer;
+}
+
+.primary {
+  background: var(--forest);
+  color: var(--cream);
+}
+
+.secondary {
+  background: #fff;
+  border: 1px solid rgba(31, 77, 58, 0.18);
+}
+
+.danger {
+  background: #fff5f5;
+  color: var(--brand);
+  border: 1px solid rgba(200, 16, 46, 0.25);
+}
+
+.check {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--mute);
+}

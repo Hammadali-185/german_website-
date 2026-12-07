@@ -1,12 +1,14 @@
 $ErrorActionPreference = "Stop"
+Write-Host "Empfohlen: installieren Sie print-agent\desktop\dist\PizzaBlitz-Printer-Setup.exe"
+Write-Host "Dieses Skript bleibt nur fuer technische Notfall-Installationen."
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $data = Join-Path $env:ProgramData "PizzaBlitzPrintAgent"
 New-Item -ItemType Directory -Force -Path $data | Out-Null
 $config = Join-Path $data "config.json"
 if (-not (Test-Path $config)) {
-  $example = @{ apiBase = "https://www.xn--pizzblitz-t1a.online"; token = "" } | ConvertTo-Json
+  $example = @{ apiBase = "https://www.xn--pizzblitz-t1a.online"; token = ""; computerName = $env:COMPUTERNAME } | ConvertTo-Json
   Set-Content -Path $config -Value $example -Encoding utf8
-  Write-Host "Tragen Sie den Admin-Token in $config ein."
+  Write-Host "Koppeln Sie den PC ueber Admin -> Drucker (Code), oder tragen Sie einen Token in $config ein."
 }
 Push-Location $here
 npm install

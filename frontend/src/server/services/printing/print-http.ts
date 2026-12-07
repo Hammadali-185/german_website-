@@ -4,6 +4,11 @@ import { clientKey, consumeRateLimit } from "@/server/middleware/rateLimit";
 import { json } from "@/server/http/respond";
 import { HttpError } from "@/server/utils/http";
 import {
+  completePrintPairing,
+  pairingStatusForClaim,
+  startPrintPairing,
+} from "./pairing.service";
+import {
   authenticatePrintAgent,
   claimNextJob,
   jobDocument,
@@ -13,11 +18,29 @@ import {
 
 export async function handlePrintAgentRequest(req: NextRequest, method: string, path: string[]) {
   await consumeRateLimit({ key: clientKey(req, "print-agent"), limit: 120, windowMs: 60_000 });
+  const join = path.join("/");
+
+  // Pairing endpoints are unauthenticated; they use short-lived hashed secrets instead of the permanent agent token.
+  if (method === "POST" && join === "print-agent/pairing/start") {
+    await consumeRateLimit({ key: clientKey(req, "print-pairing-start"), limit: 10, windowMs: 15 * 60 * 1000 });
+    const body = z.object({ computerName: z.string().trim().min(1).max(80).optional() }).parse(await req.json().catch(() => ({})));
+    return json(await startPrintPairing({ computerName: body.computerName || "Restaurant-PC" }), { status: 201 });
+  }
+  if (method === "POST" && join === "print-agent/pairing/status") {
+    await consumeRateLimit({ key: clientKey(req, "print-pairing-status"), limit: 60, windowMs: 15 * 60 * 1000 });
+    const body = z.object({ claimToken: z.string().min(20).max(200) }).parse(await req.json());
+    return json(await pairingStatusForClaim(body.claimToken));
+  }
+  if (method === "POST" && join === "print-agent/pairing/complete") {
+    await consumeRateLimit({ key: clientKey(req, "print-pairing-complete"), limit: 20, windowMs: 15 * 60 * 1000 });
+    const body = z.object({ claimToken: z.string().min(20).max(200) }).parse(await req.json());
+    return json(await completePrintPairing(body.claimToken));
+  }
+
   const header = req.headers.get("authorization") ?? "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
   const agent = await authenticatePrintAgent(token);
   await consumeRateLimit({ key: `print-agent:${agent.id}`, limit: 60, windowMs: 60_000 });
-  const join = path.join("/");
 
   if (method === "POST" && join === "print-agent/heartbeat") {
     const body = z

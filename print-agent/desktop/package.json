@@ -1,0 +1,71 @@
+{
+  "name": "pizzablitz-printer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pizza Blitz Drucker – Windows-Kopplung und automatischer Rechnungsdruck",
+  "author": "Pizza Blitz Östringen",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win nsis",
+    "dist:portable": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "pdf-to-printer": "^5.6.0"
+  },
+  "devDependencies": {
+    "electron": "^35.2.1",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "online.pizzablitz.printer",
+    "productName": "Pizza Blitz Drucker",
+    "copyright": "Copyright © Pizza Blitz Östringen",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "agent",
+        "filter": [
+          "agent-core.mjs",
+          "agent.mjs",
+          "print-windows.mjs",
+          "package.json",
+          "node_modules/**"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "assets/icon-256.png",
+      "artifactName": "PizzaBlitz-Printer-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Pizza Blitz Drucker",
+      "uninstallDisplayName": "Pizza Blitz Drucker",
+      "license": "license.txt",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": null
+  }
+}

@@ -33,6 +33,7 @@ import {
   rotatePrintAgent,
   updatePrintSettings,
 } from "@/server/services/printing/print.service";
+import { approvePrintPairing, listPendingPrintPairings } from "@/server/services/printing/pairing.service";
 import { applyDiscount, discountOverview, previewDiscount } from "@/server/services/discounts/discount.service";
 import {
   getInvoice,
@@ -567,7 +568,10 @@ export async function handleAdminRequest(input: {
   }
 
   if (path[0] === "printing") {
-    if (method === "GET" && path.length === 1) return { body: await printingOverview() };
+    if (method === "GET" && path.length === 1) {
+      const [overview, pendingPairings] = await Promise.all([printingOverview(), listPendingPrintPairings()]);
+      return { body: { ...overview, pendingPairings } };
+    }
     if (method === "PATCH" && join === "printing/settings") {
       const parsed = z
         .object({
@@ -576,6 +580,10 @@ export async function handleAdminRequest(input: {
         })
         .parse(body);
       return { body: await updatePrintSettings(parsed) };
+    }
+    if (method === "POST" && join === "printing/pairing/approve") {
+      const parsed = z.object({ pairingCode: z.string().trim().min(6).max(20) }).parse(body);
+      return { body: await approvePrintPairing(parsed.pairingCode) };
     }
     if (method === "POST" && join === "printing/agents") {
       const parsed = z.object({ name: z.string().trim().min(1).max(80) }).parse(body);

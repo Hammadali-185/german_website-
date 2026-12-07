@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pizza Blitz Drucker</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <img src="../assets/logo.png" alt="Pizza Blitz" class="logo" />
+        <div>
+          <p class="eyebrow">Heim-Service</p>
+          <h1>Pizza Blitz Drucker</h1>
+          <p class="lede">Verbindet diesen PC mit dem Bestellsystem und druckt Rechnungen automatisch.</p>
+        </div>
+      </header>
+
+      <section class="card" id="status-card">
+        <p class="label">Status</p>
+        <p class="value" id="status-text">Wird geladen…</p>
+        <p class="meta" id="status-meta"></p>
+      </section>
+
+      <section class="card" id="pairing-card" hidden>
+        <p class="label">Kopplungscode</p>
+        <p class="code" id="pairing-code">————</p>
+        <p class="meta">
+          Öffnen Sie Admin → Verkäufe → Drucker auf der Website und geben Sie diesen Code ein.
+          Der Code ist etwa 10 Minuten gültig.
+        </p>
+        <button type="button" id="btn-pair" class="primary">Neuen Code holen</button>
+      </section>
+
+      <section class="card" id="printers-card">
+        <p class="label">Erkannte Drucker</p>
+        <ul id="printer-list" class="list"></ul>
+      </section>
+
+      <section class="actions">
+        <button type="button" id="btn-restart" class="secondary">Druckdienst neu starten</button>
+        <button type="button" id="btn-logs" class="secondary">Protokoll öffnen</button>
+        <button type="button" id="btn-diag" class="secondary">Diagnose kopieren</button>
+        <label class="check"><input type="checkbox" id="autostart" checked /> Mit Windows starten</label>
+        <button type="button" id="btn-disconnect" class="danger">Gerät trennen</button>
+      </section>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

@@ -550,6 +550,23 @@ model PrintAgent {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   printers    PrintDevice[]
+  pairings    PrintPairingSession[]
+}
+
+/// Short-lived device pairing. Permanent agent tokens are issued only to the desktop app, never to the browser.
+model PrintPairingSession {
+  id              String      @id @default(cuid())
+  computerName    String
+  pairingCodeHash String      @unique
+  claimTokenHash  String      @unique
+  expiresAt       DateTime
+  approvedAt      DateTime?
+  consumedAt      DateTime?
+  agentId         String?
+  agent           PrintAgent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  createdAt       DateTime    @default(now())
+
+  @@index([expiresAt])
 }
 
 model PrintDevice {

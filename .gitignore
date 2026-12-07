@@ -1,5 +1,7 @@
 node_modules/
 dist/
+*.exe
+print-agent/desktop/dist/
 .next/
 coverage/
 .env

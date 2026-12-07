@@ -1,0 +1,16 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("pbPrinter", {
+  getState: () => ipcRenderer.invoke("state:get"),
+  startPairing: () => ipcRenderer.invoke("pairing:start"),
+  openLogs: () => ipcRenderer.invoke("logs:open"),
+  copyDiagnostics: () => ipcRenderer.invoke("logs:diagnostics"),
+  setAutoStart: (enabled) => ipcRenderer.invoke("autostart:set", enabled),
+  restartAgent: () => ipcRenderer.invoke("agent:restart"),
+  disconnect: () => ipcRenderer.invoke("device:disconnect"),
+  onState: (handler) => {
+    const listener = (_event, state) => handler(state);
+    ipcRenderer.on("state", listener);
+    return () => ipcRenderer.removeListener("state", listener);
+  },
+});

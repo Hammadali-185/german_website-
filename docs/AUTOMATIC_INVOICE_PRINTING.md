@@ -79,23 +79,16 @@ The agent opens `/agent-invoice/{jobId}` and prints that page. The page renders 
 
 ### Install
 
-On the restaurant PC, with Node.js 20 or newer installed:
+Preferred: build and give the owner `PizzaBlitz-Printer-Setup.exe` (see `docs/PRINTER_WINDOWS_SETUP.md`). The app pairs with a short code in **Admin → Drucker** and stores credentials under `%ProgramData%\PizzaBlitzPrintAgent\`.
+
+Advanced / Node-based install (technicians only):
 
 ```powershell
 cd D:\projects\pizzaa\print-agent
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Edit `C:\ProgramData\PizzaBlitzPrintAgent\config.json`:
-
-```json
-{
-  "apiBase": "https://www.xn--pizzblitz-t1a.online",
-  "token": "pbpa_..."
-}
-```
-
-The token is created once in **Admin → Drucker → Computer registrieren**. Rotating or revoking it in the admin panel invalidates the previous token immediately.
+Legacy token paste still works via `config.json`, but pairing is preferred. Revoking the computer in the admin panel invalidates the token immediately.
 
 ```powershell
 schtasks /Run /TN PizzaBlitzPrintAgent

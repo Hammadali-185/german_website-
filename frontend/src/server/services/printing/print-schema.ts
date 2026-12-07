@@ -87,6 +87,25 @@ const statements = [
      ALTER TABLE "PrintJob" ADD CONSTRAINT "PrintJob_printerId_fkey" FOREIGN KEY ("printerId") REFERENCES "PrintDevice"("id") ON DELETE SET NULL ON UPDATE CASCADE;
    EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
   `ALTER TABLE "PrintSettings" ALTER COLUMN "autoPrint" SET DEFAULT true`,
+  `CREATE TABLE IF NOT EXISTS "PrintPairingSession" (
+     "id" TEXT NOT NULL,
+     "computerName" TEXT NOT NULL,
+     "pairingCodeHash" TEXT NOT NULL,
+     "claimTokenHash" TEXT NOT NULL,
+     "expiresAt" TIMESTAMP(3) NOT NULL,
+     "approvedAt" TIMESTAMP(3),
+     "consumedAt" TIMESTAMP(3),
+     "agentId" TEXT,
+     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     CONSTRAINT "PrintPairingSession_pkey" PRIMARY KEY ("id")
+   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "PrintPairingSession_pairingCodeHash_key" ON "PrintPairingSession"("pairingCodeHash")`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "PrintPairingSession_claimTokenHash_key" ON "PrintPairingSession"("claimTokenHash")`,
+  `CREATE INDEX IF NOT EXISTS "PrintPairingSession_expiresAt_idx" ON "PrintPairingSession"("expiresAt")`,
+  `DO $$ BEGIN
+     ALTER TABLE "PrintPairingSession" ADD CONSTRAINT "PrintPairingSession_agentId_fkey"
+       FOREIGN KEY ("agentId") REFERENCES "PrintAgent"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+   EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
 ];
 
 let ready: Promise<void> | null = null;
