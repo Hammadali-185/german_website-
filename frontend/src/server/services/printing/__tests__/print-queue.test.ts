@@ -5,6 +5,7 @@ loadBackendEnv();
 
 const { prisma } = await import("@/server/db/prisma");
 const { renderInvoicePdf } = await import("../../invoices/invoice-pdf");
+const { ensurePrintStorage } = await import("../print-schema");
 const {
   authenticatePrintAgent,
   claimNextJob,
@@ -13,6 +14,7 @@ const {
   jobDocument,
   processCheckoutPrint,
   queueConfirmedPrint,
+  receiptForClaim,
   queueTestPage,
   recordPrinters,
   recoverAbandonedJobs,
@@ -104,12 +106,16 @@ async function makeOrder(notes: string, status: "PENDING" | "ACCEPTED" = "ACCEPT
   return order;
 }
 
-describe("automatic invoice print queue", () => {
+let previousPaper: "A4" | "ROLL_80" | "ROLL_58" = "ROLL_80";
+
+describe("automatic thermal receipt print queue", () => {
   beforeAll(async () => {
+    await ensurePrintStorage();
     const settings = await prisma.printSettings.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } });
     previousAuto = settings.autoPrint;
     previousPrinter = settings.defaultPrinterId;
-    await updatePrintSettings({ autoPrint: true, defaultPrinterId: null });
+    previousPaper = settings.paper === "ROLL_58" || settings.paper === "A4" ? settings.paper : "ROLL_80";
+    await updatePrintSettings({ autoPrint: true, defaultPrinterId: null, paper: "ROLL_80" });
   });
 
   afterAll(async () => {
@@ -120,7 +126,17 @@ describe("automatic invoice print queue", () => {
     await prisma.printIntent.deleteMany({ where: { orderId: { in: orderIds } } });
     await prisma.order.deleteMany({ where: { id: { in: orderIds } } });
     if (agentIds.length) await prisma.printAgent.deleteMany({ where: { id: { in: agentIds } } });
-    await prisma.printSettings.update({ where: { id: "default" }, data: { autoPrint: previousAuto, defaultPrinterId: previousPrinter } }).catch(() => undefined);
+    await prisma.printSettings
+      .update({
+        where: { id: "default" },
+        data: {
+          autoPrint: previousAuto,
+          defaultPrinterId: previousPrinter,
+          paper: previousPaper === "A4" ? "ROLL_80" : previousPaper,
+          printerModel: "VRETTI_V330M",
+        },
+      })
+      .catch(() => undefined);
     await prisma.$disconnect();
   });
 
@@ -154,6 +170,7 @@ describe("automatic invoice print queue", () => {
     const jobs = await prisma.printJob.findMany({ where: { orderId: order.id, dedupeKey: "AUTO" } });
     expect(jobs).toHaveLength(1);
     expect(jobs[0]?.status).toBe("PENDING");
+    expect(jobs[0]?.paper).toBe("ROLL_80");
     const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId: order.id } });
     expect(invoice.number).toMatch(/^RE-/);
     console.log("PRINT_QUEUE_MS", JSON.stringify({ invoiceAndJob: Math.round(elapsed) }));
@@ -244,13 +261,27 @@ describe("automatic invoice print queue", () => {
     const claimed = await Promise.all([claimNextJob(created.agent.id), claimNextJob(created.agent.id), claimNextJob(created.agent.id)]);
     const ids = claimed.map((entry) => entry.job?.id);
     expect(new Set(ids).size).toBe(3);
-    expect(claimed.every((entry) => entry.job?.paper === "A4")).toBe(true);
+    expect(claimed.every((entry) => entry.job?.paper === "ROLL_80")).toBe(true);
+    expect(claimed.every((entry) => entry.job?.mode === "ESCPOS")).toBe(true);
+    expect(claimed.every((entry) => entry.job?.printerName === "QA Laser")).toBe(true);
     const first = claimed[0]!.job!;
+    expect(first.receiptPath).toContain(`/api/print-agent/jobs/${first.id}/receipt`);
+    const receipt = await receiptForClaim(created.agent.id, first.id, first.claimToken);
+    const receiptText = receipt.lines.map((line) => line.text).join("\n");
+    expect(receipt.widthChars).toBe(48);
+    expect(receiptText).toContain("Jörg Maß");
+    expect(receiptText).toContain("+ Extra Käse");
+    expect(receiptText).toMatch(/GESAMT EUR\s+19,50/);
+    await expect(receiptForClaim("someone-else", first.id, first.claimToken)).rejects.toMatchObject({ status: 404 });
+    await expect(receiptForClaim(created.agent.id, first.id, "wrong-claim")).rejects.toMatchObject({ status: 404 });
     const file = await jobDocument(created.agent.id, first.id, first.claimToken);
-    expect(file.pagePath).toContain(`/agent-invoice/${first.id}`);
+    expect(file.pagePath).toContain(`/agent-receipt/${first.id}`);
+    expect(file.pagePath).not.toContain("/agent-invoice/");
     const sheet = await invoiceForPrintClaim(first.id, first.claimToken);
     expect(sheet?.customerName).toBe("Jörg Maß");
     expect(sheet?.items[0]?.description).toContain("Pizza Käse");
+    expect(sheet?.items[0]?.description).toContain("Extra Käse");
+    expect(sheet?.totalsJson.deliveryFeeCents).toBeGreaterThan(0);
     await expect(jobDocument("someone-else", first.id, first.claimToken)).rejects.toMatchObject({ status: 404 });
     const submitted = await reportJob(created.agent.id, first.id, { claimToken: first.claimToken, outcome: "SUBMITTED" });
     expect(submitted.status).toBe("SUBMITTED");
@@ -272,5 +303,51 @@ describe("automatic invoice print queue", () => {
     const test = await queueTestPage(printer.id);
     expect(test.invoiceId).toBeNull();
     expect(test.status).toBe("PENDING");
+    expect(test.paper).toBe("ROLL_80");
+
+    await updatePrintSettings({ paper: "ROLL_58" });
+    const narrow = await makeOrder("58mm receipt");
+    await processCheckoutPrint(narrow.id);
+    const narrowJob = await prisma.printJob.findFirstOrThrow({ where: { orderId: narrow.id, dedupeKey: "AUTO" } });
+    expect(narrowJob.paper).toBe("ROLL_58");
+    await updatePrintSettings({ paper: "ROLL_80" });
+  });
+
+  it("keeps jobs pending while the saved printer is offline and prints after reconnection", async () => {
+    const created = await createPrintAgent("QA Offline");
+    agentIds.push(created.agent.id);
+    await recordPrinters(created.agent.id, [{ name: "Vretti V330M", online: true }]);
+    const printer = await prisma.printDevice.findFirstOrThrow({ where: { agentId: created.agent.id, windowsName: "Vretti V330M" } });
+    await updatePrintSettings({ autoPrint: true, defaultPrinterId: printer.id, printerModel: "VRETTI_V330M" });
+    const order = await makeOrder("offline then online");
+    await processCheckoutPrint(order.id);
+    await prisma.printJob.updateMany({
+      where: { status: "PENDING", NOT: { orderId: order.id } },
+      data: { status: "FAILED", lastError: "Testisolation." },
+    });
+
+    await recordPrinters(created.agent.id, [{ name: "Vretti V330M", online: false }]);
+    expect(await claimNextJob(created.agent.id)).toMatchObject({ job: null, waiting: "NO_PRINTER" });
+    const waiting = await prisma.printJob.findFirstOrThrow({ where: { orderId: order.id, dedupeKey: "AUTO" } });
+    expect(waiting.status).toBe("PENDING");
+    expect(waiting.attempts).toBe(0);
+
+    const other = await createPrintAgent("QA Fremd-PC");
+    agentIds.push(other.agent.id);
+    await recordPrinters(other.agent.id, [{ name: "Büro Laser", online: true }]);
+    expect((await prisma.printSettings.findUniqueOrThrow({ where: { id: "default" } })).defaultPrinterId).toBe(printer.id);
+    expect(await claimNextJob(other.agent.id)).toMatchObject({ job: null, waiting: "NO_PRINTER" });
+
+    await recordPrinters(created.agent.id, [{ name: "Vretti V330M", online: true }]);
+    await recoverAbandonedJobs();
+    await prisma.printJob.updateMany({
+      where: { status: { in: ["PENDING", "PROCESSING"] }, NOT: { id: waiting.id } },
+      data: { status: "FAILED", lastError: "Testisolation." },
+    });
+    const claimed = await claimNextJob(created.agent.id);
+    expect(claimed.job?.id).toBe(waiting.id);
+    expect(claimed.job?.printerName).toBe("Vretti V330M");
+    expect(claimed.job?.mode).toBe("ESCPOS");
+    await updatePrintSettings({ defaultPrinterId: null });
   });
 });

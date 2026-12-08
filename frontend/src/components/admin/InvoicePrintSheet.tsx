@@ -15,7 +15,7 @@ const printStyle = `
   }
 `;
 
-/** The existing A4 invoice page. Manual printing and the Windows agent both use this. */
+/** Existing A4 invoice page for Admin → Rechnungen (browser Drucken / PDF). Not used for automatic thermal POS printing. */
 export function InvoicePrintSheet({
   invoice,
   error = "",

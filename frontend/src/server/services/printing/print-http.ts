@@ -12,6 +12,7 @@ import {
   authenticatePrintAgent,
   claimNextJob,
   jobDocument,
+  receiptForClaim,
   recordPrinters,
   reportJob,
 } from "./print.service";
@@ -27,7 +28,8 @@ export async function handlePrintAgentRequest(req: NextRequest, method: string, 
     return json(await startPrintPairing({ computerName: body.computerName || "Restaurant-PC" }), { status: 201 });
   }
   if (method === "POST" && join === "print-agent/pairing/status") {
-    await consumeRateLimit({ key: clientKey(req, "print-pairing-status"), limit: 60, windowMs: 15 * 60 * 1000 });
+    // The desktop app polls every 3 s for up to 10 minutes; a tighter limit stalls pairing after approval.
+    await consumeRateLimit({ key: clientKey(req, "print-pairing-status"), limit: 400, windowMs: 15 * 60 * 1000 });
     const body = z.object({ claimToken: z.string().min(20).max(200) }).parse(await req.json());
     return json(await pairingStatusForClaim(body.claimToken));
   }
@@ -62,6 +64,11 @@ export async function handlePrintAgentRequest(req: NextRequest, method: string, 
     const claimToken = req.nextUrl.searchParams.get("claim") ?? "";
     const file = await jobDocument(agent.id, path[2]!, claimToken);
     return NextResponse.redirect(new URL(file.pagePath, req.url), 307);
+  }
+
+  if (method === "GET" && path[1] === "jobs" && path[3] === "receipt" && path.length === 4) {
+    const claimToken = req.nextUrl.searchParams.get("claim") ?? "";
+    return json(await receiptForClaim(agent.id, path[2]!, claimToken));
   }
 
   if (method === "POST" && path[1] === "jobs" && path[3] === "result" && path.length === 4) {

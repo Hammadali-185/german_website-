@@ -528,12 +528,14 @@ enum PrintJobStatus {
 enum PrintPaper {
   A4
   ROLL_80
+  ROLL_58
 }
 
 model PrintSettings {
   id               String     @id @default("default")
   autoPrint        Boolean    @default(true)
-  paper            PrintPaper @default(A4)
+  paper            PrintPaper @default(ROLL_80)
+  printerModel     String     @default("VRETTI_V330M")
   defaultPrinterId String?
   updatedAt        DateTime   @updatedAt
 }
@@ -587,7 +589,7 @@ model PrintJob {
   printer             PrintDevice?   @relation(fields: [printerId], references: [id], onDelete: SetNull)
   dedupeKey           String
   status              PrintJobStatus @default(PENDING)
-  paper               PrintPaper     @default(A4)
+  paper               PrintPaper     @default(ROLL_80)
   attempts            Int            @default(0)
   maxAttempts         Int            @default(5)
   lastError           String?

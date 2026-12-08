@@ -12,6 +12,8 @@ let tray = null;
 let agentCore = null;
 let runner = null;
 let pairingTimer = null;
+let scanTimer = null;
+let pairingBusy = false;
 let state = {
   paired: false,
   pairingCode: null,
@@ -20,10 +22,38 @@ let state = {
   computerName: os.hostname().slice(0, 80) || "Restaurant-PC",
   apiBase: DEFAULT_API_BASE,
   printers: [],
+  hardware: { usbPorts: [], freeUsbPorts: [], devices: [] },
+  scanning: false,
+  lastScanAt: null,
   statusLabel: "Startet…",
   lastError: null,
   autoStart: true,
 };
+
+const VIRTUAL_PRINTER = /microsoft print to pdf|xps document writer|onenote|fax|adobe pdf|cutepdf|pdf24|foxit/i;
+
+function withPhysical(printers) {
+  return (printers || []).map((printer) => ({ ...printer, physical: !VIRTUAL_PRINTER.test(printer.name) }));
+}
+
+/** Local scan. Runs whether or not the PC is paired, so the owner always sees what Windows sees. */
+async function scanPrinters() {
+  if (state.scanning) return state;
+  publishState({ scanning: true });
+  try {
+    const core = await loadAgentCore();
+    const [printers, hardware] = await Promise.all([
+      core.rescanPrinters(),
+      core.inspectHardware().catch(() => state.hardware),
+    ]);
+    publishState({ printers: withPhysical(printers), hardware, lastScanAt: new Date().toISOString() });
+  } catch (error) {
+    publishState({ lastError: `Druckersuche fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}` });
+  } finally {
+    publishState({ scanning: false });
+  }
+  return state;
+}
 
 function agentRoot() {
   if (app.isPackaged) return path.join(process.resourcesPath, "agent");
@@ -95,17 +125,17 @@ async function startRunner() {
   if (runner) runner.stop();
   runner = core.createAgentRunner({
     onStatus: (info) => {
+      const printers = info.printers?.length ? withPhysical(info.printers) : state.printers;
       if (info.ok) {
-        publishState({
-          printers: (info.printers || []).map((printer) => ({
-            ...printer,
-            physical: !/microsoft print to pdf|xps document writer|onenote|fax|adobe pdf|cutepdf|pdf24|foxit/i.test(printer.name),
-          })),
-          statusLabel: "Verbunden – Druckdienst aktiv",
-          lastError: null,
-        });
+        const label =
+          info.waiting === "NO_PRINTER"
+            ? "Verbunden – kein bereiter Bondrucker (Aufträge warten sicher)"
+            : "Verbunden – Druckdienst aktiv";
+        publishState({ printers, statusLabel: label, lastError: null });
+      } else if (/HTTP 401/.test(info.error || "")) {
+        publishState({ printers, statusLabel: "Dieser PC wurde im Admin getrennt – bitte neu koppeln", lastError: info.error });
       } else {
-        publishState({ statusLabel: "Verbindungsproblem", lastError: info.error || "Unbekannter Fehler" });
+        publishState({ printers, statusLabel: "Keine Verbindung zur Website – Aufträge warten", lastError: info.error || "Unbekannter Fehler" });
       }
     },
   });
@@ -131,22 +161,24 @@ async function beginPairing() {
   });
   pairingTimer = setInterval(() => {
     void pollPairing();
-  }, 2500);
+  }, 3000);
   await pollPairing();
 }
 
 async function pollPairing() {
-  if (!state.claimToken) return;
-  const core = await loadAgentCore();
+  if (!state.claimToken || pairingBusy) return;
+  pairingBusy = true;
   try {
+    const core = await loadAgentCore();
     const status = await core.pairingStatus(state.apiBase || DEFAULT_API_BASE, state.claimToken);
     if (status.status === "pending") {
-      publishState({ statusLabel: "Warte auf Freigabe in Admin → Drucker" });
+      publishState({ statusLabel: "Warte auf Freigabe in Admin → Drucker", lastError: null });
       return;
     }
     if (status.status === "expired") {
       clearInterval(pairingTimer);
-      publishState({ pairingCode: null, claimToken: null, statusLabel: "Code abgelaufen – bitte neu starten", lastError: "Kopplung abgelaufen" });
+      publishState({ pairingCode: null, claimToken: null, statusLabel: "Code abgelaufen – neuer Code wird geholt…" });
+      await beginPairing().catch((error) => publishState({ lastError: error instanceof Error ? error.message : String(error) }));
       return;
     }
     if (status.status === "consumed") {
@@ -155,6 +187,7 @@ async function pollPairing() {
       return;
     }
     if (status.status === "approved") {
+      publishState({ statusLabel: "Freigegeben – Verbindung wird gespeichert…" });
       const completed = await core.completePairing(state.apiBase || DEFAULT_API_BASE, state.claimToken);
       await core.saveConfig(
         {
@@ -174,15 +207,23 @@ async function pollPairing() {
         apiBase: completed.apiBase || DEFAULT_API_BASE,
       });
       await startRunner();
+      void scanPrinters();
     }
   } catch (error) {
-    // Still pending is surfaced as 409 sometimes; keep polling unless hard failure.
     const message = error instanceof Error ? error.message : String(error);
     if (/noch nicht freigegeben|PAIRING_PENDING/i.test(message)) {
       publishState({ statusLabel: "Warte auf Freigabe in Admin → Drucker" });
       return;
     }
-    publishState({ lastError: message });
+    if (/Kopplung nicht gefunden|abgelaufen|PAIRING_EXPIRED|PAIRING_CLAIM/i.test(message)) {
+      clearInterval(pairingTimer);
+      publishState({ pairingCode: null, claimToken: null, statusLabel: "Code ungültig – neuer Code wird geholt…" });
+      await beginPairing().catch((failure) => publishState({ lastError: failure instanceof Error ? failure.message : String(failure) }));
+      return;
+    }
+    publishState({ statusLabel: "Website nicht erreichbar – versuche weiter…", lastError: message });
+  } finally {
+    pairingBusy = false;
   }
 }
 
@@ -290,7 +331,15 @@ function registerIpc() {
       apiBase: config.apiBase || state.apiBase,
       paired: Boolean(config.token),
       tokenPrefix: config.token ? String(config.token).slice(0, 12) : null,
-      printers: state.printers.map((printer) => ({ name: printer.name, online: printer.online, preferred: printer.preferred })),
+      printers: state.printers.map((printer) => ({
+        name: printer.name,
+        online: printer.online,
+        status: printer.status,
+        driver: printer.driver,
+        port: printer.port,
+        preferred: printer.preferred,
+      })),
+      hardware: state.hardware,
       statusLabel: state.statusLabel,
       lastError: state.lastError,
       logPath: logPath(),
@@ -311,6 +360,39 @@ function registerIpc() {
     await disconnectDevice();
     return state;
   });
+  ipcMain.handle("printers:scan", async () => scanPrinters());
+  ipcMain.handle("printer:setup", async (_event, options) => {
+    const core = await loadAgentCore();
+    publishState({ statusLabel: "Bondrucker wird in Windows eingerichtet… (Windows fragt nach Erlaubnis)", lastError: null });
+    try {
+      const result = await core.setupThermalPrinter({ name: "Vretti V330M", ip: options?.ip || "" });
+      await scanPrinters();
+      publishState({ statusLabel: `Drucker „${result.name}“ eingerichtet (${result.port}). Jetzt „Testdruck“ drücken.` });
+      return { ok: true, ...result };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      publishState({ statusLabel: "Einrichtung fehlgeschlagen", lastError: message });
+      return { ok: false, error: message };
+    }
+  });
+  ipcMain.handle("printer:test", async (_event, printerName) => {
+    const core = await loadAgentCore();
+    try {
+      const result = await core.printLocalTest(String(printerName || ""));
+      const message =
+        result.state === "left-queue"
+          ? "Testbon an den Drucker gesendet. Bitte prüfen, ob Papier herauskam."
+          : result.state === "error"
+            ? `Windows meldet: ${result.status}. Drucker eingeschaltet, Papier eingelegt, Kabel fest?`
+            : "Testbon liegt in der Windows-Warteschlange. Drucker eingeschaltet?";
+      publishState({ statusLabel: message, lastError: result.state === "error" ? result.status : null });
+      return { ok: result.state !== "error", message };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      publishState({ lastError: message });
+      return { ok: false, error: message };
+    }
+  });
 }
 
 if (!SINGLE_INSTANCE) {
@@ -330,6 +412,8 @@ if (!SINGLE_INSTANCE) {
     createTray();
     createWindow();
     app.setLoginItemSettings({ openAtLogin: true, path: process.execPath });
+    void scanPrinters();
+    scanTimer = setInterval(() => void scanPrinters(), 20000);
     const paired = await refreshFromDisk();
     if (paired) await startRunner();
     else {
@@ -343,6 +427,7 @@ if (!SINGLE_INSTANCE) {
   app.on("before-quit", () => {
     app.isQuiting = true;
     clearInterval(pairingTimer);
+    clearInterval(scanTimer);
     if (runner) runner.stop();
   });
 

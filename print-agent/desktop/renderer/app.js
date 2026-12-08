@@ -3,15 +3,38 @@ const statusMeta = document.getElementById("status-meta");
 const pairingCard = document.getElementById("pairing-card");
 const pairingCode = document.getElementById("pairing-code");
 const printerList = document.getElementById("printer-list");
+const scanMeta = document.getElementById("scan-meta");
+const hardwareHint = document.getElementById("hardware-hint");
+const testPrinter = document.getElementById("test-printer");
 const autostart = document.getElementById("autostart");
+const buttons = ["btn-scan", "btn-setup-usb", "btn-setup-lan", "btn-test"].map((id) => document.getElementById(id));
+
+let busy = false;
+
+function setBusy(next) {
+  busy = next;
+  for (const button of buttons) button.disabled = next;
+}
+
+function hint(state) {
+  const physical = (state.printers || []).filter((printer) => printer.physical !== false);
+  const hardware = state.hardware || {};
+  if (physical.length) return "";
+  if ((hardware.devices || []).length) {
+    return `USB-Drucker erkannt (${hardware.devices.join(", ")}), aber in Windows ist noch kein Drucker dafür eingerichtet. Bitte „Per USB einrichten“ drücken.`;
+  }
+  if ((hardware.freeUsbPorts || []).length) {
+    return `USB-Druckeranschluss ${hardware.freeUsbPorts.join(", ")} ist frei. Ist der Vretti eingeschaltet und angeschlossen, bitte „Per USB einrichten“ drücken.`;
+  }
+  return "Kein Bondrucker gefunden. Drucker einschalten, USB-Kabel prüfen und „Erneut suchen“ drücken – oder per LAN einrichten.";
+}
 
 function render(state) {
   statusText.textContent = state.statusLabel || "Unbekannt";
   statusMeta.textContent = [
     state.computerName ? `Computer: ${state.computerName}` : null,
-    state.apiBase ? `Server: ${state.apiBase}` : null,
-    state.lastError ? `Hinweis: ${state.lastError}` : null,
     state.paired ? "Gerät gekoppelt" : "Noch nicht gekoppelt",
+    state.lastError ? `Hinweis: ${state.lastError}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -22,23 +45,64 @@ function render(state) {
     pairingCode.textContent = state.pairingCode;
   }
 
+  scanMeta.textContent = state.scanning
+    ? "Suche läuft…"
+    : state.lastScanAt
+      ? `Zuletzt gesucht: ${new Date(state.lastScanAt).toLocaleTimeString("de-DE")}`
+      : "";
+
   const printers = state.printers || [];
   printerList.innerHTML = "";
   if (!printers.length) {
     const li = document.createElement("li");
-    li.textContent = "Keine Drucker erkannt. Bitte Drucker in Windows installieren.";
+    li.textContent = state.scanning ? "Suche läuft…" : "Keine Drucker in Windows eingerichtet.";
     printerList.appendChild(li);
-  } else {
-    for (const printer of printers) {
-      const li = document.createElement("li");
-      li.textContent = `${printer.name}${printer.online ? "" : " (offline)"}${printer.preferred ? " · Windows-Standard" : ""}${
-        printer.physical === false ? " · virtuell" : ""
-      }`;
-      printerList.appendChild(li);
-    }
   }
+  for (const printer of printers) {
+    const li = document.createElement("li");
+    li.textContent = [
+      printer.name,
+      printer.online ? "bereit" : `nicht bereit${printer.status ? ` (${printer.status})` : ""}`,
+      printer.port ? `Anschluss ${printer.port}` : null,
+      printer.preferred ? "Windows-Standard" : null,
+      printer.physical === false ? "virtuell – wird nicht benutzt" : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    printerList.appendChild(li);
+  }
+  hardwareHint.textContent = hint(state);
 
+  const physical = printers.filter((printer) => printer.physical !== false);
+  const selected = testPrinter.value;
+  testPrinter.innerHTML = "";
+  for (const printer of physical) {
+    const option = document.createElement("option");
+    option.value = printer.name;
+    option.textContent = printer.name;
+    testPrinter.appendChild(option);
+  }
+  if (physical.some((printer) => printer.name === selected)) testPrinter.value = selected;
+  else {
+    const vretti = physical.find((printer) => /vretti|v330|pos|80/i.test(printer.name));
+    if (vretti) testPrinter.value = vretti.name;
+  }
+  document.getElementById("btn-test").disabled = busy || !physical.length;
   autostart.checked = Boolean(state.autoStart);
+}
+
+async function run(action) {
+  if (busy) return;
+  setBusy(true);
+  try {
+    const result = await action();
+    if (result && result.ok === false && result.error) statusMeta.textContent = result.error;
+  } catch (error) {
+    statusMeta.textContent = error?.message || String(error);
+  } finally {
+    setBusy(false);
+    render(await window.pbPrinter.getState());
+  }
 }
 
 window.pbPrinter.getState().then(render);
@@ -50,6 +114,17 @@ document.getElementById("btn-pair").addEventListener("click", () => {
     statusMeta.textContent = error?.message || String(error);
   });
 });
+document.getElementById("btn-scan").addEventListener("click", () => run(() => window.pbPrinter.scanPrinters()));
+document.getElementById("btn-setup-usb").addEventListener("click", () => run(() => window.pbPrinter.setupPrinter({})));
+document.getElementById("btn-setup-lan").addEventListener("click", () => {
+  const ip = document.getElementById("printer-ip").value.trim();
+  if (!ip) {
+    statusMeta.textContent = "Bitte zuerst die IP-Adresse des Druckers eingeben.";
+    return;
+  }
+  run(() => window.pbPrinter.setupPrinter({ ip }));
+});
+document.getElementById("btn-test").addEventListener("click", () => run(() => window.pbPrinter.testPrinter(testPrinter.value)));
 document.getElementById("btn-restart").addEventListener("click", () => window.pbPrinter.restartAgent());
 document.getElementById("btn-logs").addEventListener("click", () => window.pbPrinter.openLogs());
 document.getElementById("btn-diag").addEventListener("click", async () => {

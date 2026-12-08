@@ -5,12 +5,15 @@ const statements = [
      CREATE TYPE "PrintJobStatus" AS ENUM ('PENDING', 'PROCESSING', 'SUBMITTED', 'PRINTED', 'FAILED');
    EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
   `DO $$ BEGIN
-     CREATE TYPE "PrintPaper" AS ENUM ('A4', 'ROLL_80');
+     CREATE TYPE "PrintPaper" AS ENUM ('A4', 'ROLL_80', 'ROLL_58');
+   EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+  `DO $$ BEGIN
+     ALTER TYPE "PrintPaper" ADD VALUE IF NOT EXISTS 'ROLL_58';
    EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
   `CREATE TABLE IF NOT EXISTS "PrintSettings" (
      "id" TEXT NOT NULL DEFAULT 'default',
      "autoPrint" BOOLEAN NOT NULL DEFAULT true,
-     "paper" "PrintPaper" NOT NULL DEFAULT 'A4',
+     "paper" "PrintPaper" NOT NULL DEFAULT 'ROLL_80',
      "defaultPrinterId" TEXT,
      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
      CONSTRAINT "PrintSettings_pkey" PRIMARY KEY ("id")
@@ -52,7 +55,7 @@ const statements = [
      "printerId" TEXT,
      "dedupeKey" TEXT NOT NULL,
      "status" "PrintJobStatus" NOT NULL DEFAULT 'PENDING',
-     "paper" "PrintPaper" NOT NULL DEFAULT 'A4',
+     "paper" "PrintPaper" NOT NULL DEFAULT 'ROLL_80',
      "attempts" INTEGER NOT NULL DEFAULT 0,
      "maxAttempts" INTEGER NOT NULL DEFAULT 5,
      "lastError" TEXT,
@@ -87,6 +90,10 @@ const statements = [
      ALTER TABLE "PrintJob" ADD CONSTRAINT "PrintJob_printerId_fkey" FOREIGN KEY ("printerId") REFERENCES "PrintDevice"("id") ON DELETE SET NULL ON UPDATE CASCADE;
    EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
   `ALTER TABLE "PrintSettings" ALTER COLUMN "autoPrint" SET DEFAULT true`,
+  `ALTER TABLE "PrintSettings" ALTER COLUMN "paper" SET DEFAULT 'ROLL_80'`,
+  `ALTER TABLE "PrintSettings" ADD COLUMN IF NOT EXISTS "printerModel" TEXT NOT NULL DEFAULT 'VRETTI_V330M'`,
+  `ALTER TABLE "PrintJob" ALTER COLUMN "paper" SET DEFAULT 'ROLL_80'`,
+  `UPDATE "PrintSettings" SET "paper" = 'ROLL_80' WHERE "paper" = 'A4'`,
   `CREATE TABLE IF NOT EXISTS "PrintPairingSession" (
      "id" TEXT NOT NULL,
      "computerName" TEXT NOT NULL,

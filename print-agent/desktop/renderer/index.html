@@ -13,7 +13,7 @@
         <div>
           <p class="eyebrow">Heim-Service</p>
           <h1>Pizza Blitz Drucker</h1>
-          <p class="lede">Verbindet diesen PC mit dem Bestellsystem und druckt Rechnungen automatisch.</p>
+          <p class="lede">Verbindet diesen PC mit dem Bestellsystem und druckt jeden Bestell-Bon automatisch auf dem Bondrucker.</p>
         </div>
       </header>
 
@@ -28,14 +28,36 @@
         <p class="code" id="pairing-code">————</p>
         <p class="meta">
           Öffnen Sie Admin → Verkäufe → Drucker auf der Website und geben Sie diesen Code ein.
-          Der Code ist etwa 10 Minuten gültig.
+          Der Code ist etwa 10 Minuten gültig; danach holt die App automatisch einen neuen.
         </p>
         <button type="button" id="btn-pair" class="primary">Neuen Code holen</button>
       </section>
 
       <section class="card" id="printers-card">
-        <p class="label">Erkannte Drucker</p>
+        <p class="label">Drucker in Windows</p>
+        <p class="meta" id="scan-meta"></p>
         <ul id="printer-list" class="list"></ul>
+        <p class="meta" id="hardware-hint"></p>
+        <div class="row">
+          <button type="button" id="btn-scan" class="secondary">Erneut suchen</button>
+        </div>
+      </section>
+
+      <section class="card" id="setup-card">
+        <p class="label">Bondrucker Vretti V330M (80 mm, ESC/POS)</p>
+        <p class="meta">
+          USB: Drucker einschalten, USB-Kabel einstecken, dann „Per USB einrichten“. LAN: IP-Adresse vom Selbsttest-Ausdruck
+          des Druckers eingeben. Windows fragt einmal nach Administrator-Erlaubnis.
+        </p>
+        <div class="row">
+          <button type="button" id="btn-setup-usb" class="primary">Per USB einrichten</button>
+          <input id="printer-ip" class="input" placeholder="IP, z. B. 192.168.1.87" inputmode="decimal" />
+          <button type="button" id="btn-setup-lan" class="secondary">Per LAN einrichten</button>
+        </div>
+        <div class="row">
+          <select id="test-printer" class="input"></select>
+          <button type="button" id="btn-test" class="secondary">Testdruck (lokal)</button>
+        </div>
       </section>
 
       <section class="actions">

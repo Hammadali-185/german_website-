@@ -1,0 +1,206 @@
+import { orderCode } from "@pizzablitz/shared";
+import type { InvoiceView } from "@/components/admin/InvoiceDocument";
+
+/** One printable line for an ESC/POS thermal printer. Text is already wrapped to the column width. */
+export type ReceiptLine = {
+  text: string;
+  align?: "left" | "center" | "right";
+  bold?: boolean;
+  double?: boolean;
+};
+
+export type ReceiptPayload = {
+  widthChars: number;
+  lines: ReceiptLine[];
+  cut: boolean;
+};
+
+export type ThermalPaper = "ROLL_80" | "ROLL_58";
+
+const methodLabel: Record<string, string> = { CASH: "Bar", PAYPAL: "PayPal", CARD: "Karte", SOFORT: "Sofort" };
+const paymentLabel: Record<string, string> = {
+  PAID: "Bezahlt",
+  UNPAID: "Unbezahlt",
+  PENDING: "Ausstehend",
+  FAILED: "Fehlgeschlagen",
+  NOT_CONFIGURED: "Nicht konfiguriert",
+};
+
+/** Font A on 80 mm paper prints 48 columns, on 58 mm 32 columns. */
+export function receiptColumns(paper: ThermalPaper) {
+  return paper === "ROLL_58" ? 32 : 48;
+}
+
+/**
+ * Reduce text to characters the printer code page (PC850) can show.
+ * German umlauts and ß stay; typographic symbols become ASCII.
+ */
+export function toPrinterText(value: string) {
+  return value
+    .normalize("NFC")
+    .replace(/€/g, "EUR")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/×/g, "x")
+    .replace(/[·•]/g, "-")
+    .replace(/[„“”«»]/g, '"')
+    .replace(/[‚‘’]/g, "'")
+    .replace(/…/g, "...")
+    .replace(/[\u00a0\u202f\t]/g, " ")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/[^\x20-\x7E\u00A0-\u00FF]/gu, "?");
+}
+
+export function wrapText(text: string, width: number): string[] {
+  const words = toPrinterText(text).split(" ").filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (let word of words) {
+    while (word.length > width) {
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+      lines.push(word.slice(0, width));
+      word = word.slice(width);
+    }
+    if (!word) continue;
+    if (!current) current = word;
+    else if (current.length + 1 + word.length <= width) current += ` ${word}`;
+    else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length ? lines : [""];
+}
+
+/** Left text wrapped in its column, right text aligned to the edge on the first line. */
+export function columns(left: string, right: string, width: number, indent = ""): string[] {
+  const rightText = toPrinterText(right);
+  const leftWidth = Math.max(8, width - rightText.length - 1);
+  const wrapped = wrapText(left, leftWidth - indent.length).map((line, index) => (index === 0 ? line : `${indent}${line}`));
+  const first = wrapped[0] ?? "";
+  const lines = [`${first}${" ".repeat(Math.max(1, width - first.length - rightText.length))}${rightText}`];
+  for (const line of wrapped.slice(1)) lines.push(line);
+  return lines;
+}
+
+export function money(cents: number) {
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(Math.round(cents));
+  const euros = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${sign}${euros},${String(abs % 100).padStart(2, "0")}`;
+}
+
+function berlinDateTime(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("de-DE", {
+    timeZone: "Europe/Berlin",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function rule(width: number): ReceiptLine {
+  return { text: "-".repeat(width) };
+}
+
+function plain(text: string, width: number, options: Omit<ReceiptLine, "text"> = {}): ReceiptLine[] {
+  const effective = options.double ? Math.floor(width / 2) : width;
+  return wrapText(text, effective).map((line) => ({ ...options, text: line }));
+}
+
+/** Thermal POS receipt built only from the stored invoice snapshot. */
+export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper): ReceiptPayload {
+  const width = receiptColumns(paper);
+  const business = invoice.businessJson ?? {};
+  const customer = invoice.customerJson ?? {};
+  const totals = invoice.totalsJson;
+  const delivery = customer.fulfillment === "DELIVERY";
+  const lines: ReceiptLine[] = [];
+
+  lines.push(...plain(business.tradeName || business.legalName || "Pizza Blitz", width, { align: "center", bold: true, double: true }));
+  if (business.street) lines.push(...plain(business.street, width, { align: "center" }));
+  const place = [business.postalCode, business.city].filter(Boolean).join(" ");
+  if (place) lines.push(...plain(place, width, { align: "center" }));
+  if (business.phone) lines.push(...plain(`Tel. ${business.phone}`, width, { align: "center" }));
+  if (business.email) lines.push(...plain(business.email, width, { align: "center" }));
+  lines.push(rule(width));
+
+  lines.push(...plain(`Bestellung ${orderCode(invoice.orderPublicNumber)}`, width, { bold: true, double: true }));
+  lines.push(...plain(berlinDateTime(invoice.issuedAt), width));
+  lines.push(...plain(`Rechnung ${invoice.number}`, width));
+  lines.push(...plain(delivery ? "LIEFERUNG" : "ABHOLUNG", width, { bold: true, double: true }));
+  lines.push(rule(width));
+
+  lines.push(...plain(invoice.customerName || "Gast", width, { bold: true }));
+  if (customer.phone) lines.push(...plain(`Tel. ${customer.phone}`, width));
+  if (delivery) {
+    if (customer.street) lines.push(...plain(customer.street, width));
+    const customerPlace = [customer.postalCode, customer.city].filter(Boolean).join(" ");
+    if (customerPlace) lines.push(...plain(customerPlace, width));
+  }
+  lines.push(rule(width));
+
+  for (const item of invoice.items) {
+    const [name = "", ...details] = item.description.split("\n").map((part) => part.trim());
+    const row = columns(`${item.quantity}x ${name}`, money(item.lineTotalCents), width, "   ");
+    lines.push({ text: row[0] ?? "", bold: true });
+    for (const extra of row.slice(1)) lines.push({ text: extra, bold: true });
+    for (const detail of details.filter(Boolean)) {
+      for (const wrapped of wrapText(detail, width - 5)) lines.push({ text: `   + ${wrapped}` });
+    }
+  }
+  lines.push(rule(width));
+
+  const totalRow = (label: string, cents: number) => columns(label, money(cents), width).map((text) => ({ text }));
+  if (totals.productDiscountCents) lines.push(...totalRow("Produktrabatt", -totals.productDiscountCents));
+  lines.push(...totalRow("Zwischensumme", totals.subtotalCents));
+  if (totals.discountCents) lines.push(...totalRow(`Rabatt${totals.couponCode ? ` (${totals.couponCode})` : ""}`, -totals.discountCents));
+  if (totals.deliveryFeeCents) lines.push(...totalRow("Liefergebühr", totals.deliveryFeeCents));
+  const grand = columns("GESAMT EUR", money(totals.totalCents), Math.floor(width / 2));
+  for (const text of grand) lines.push({ text, bold: true, double: true });
+  lines.push(rule(width));
+
+  lines.push(...plain(`Zahlung: ${methodLabel[invoice.paymentMethod] ?? invoice.paymentMethod}`, width));
+  lines.push(...plain(`Status: ${paymentLabel[invoice.paymentStatus] ?? invoice.paymentStatus}`, width, { bold: true }));
+
+  const notes = customer.notes?.trim();
+  if (notes) {
+    lines.push(rule(width));
+    lines.push({ text: "Hinweis:", bold: true });
+    for (const part of notes.split(/\r?\n/)) lines.push(...plain(part, width));
+  }
+
+  lines.push(rule(width));
+  lines.push(...plain("Vielen Dank für Ihre Bestellung!", width, { align: "center" }));
+  return { widthChars: width, lines, cut: true };
+}
+
+/** Test slip: shows the column width and German characters without any order data. */
+export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string | null): ReceiptPayload {
+  const width = receiptColumns(paper);
+  const ruler = "1234567890".repeat(Math.ceil(width / 10)).slice(0, width);
+  return {
+    widthChars: width,
+    cut: true,
+    lines: [
+      ...plain("Pizza Blitz", width, { align: "center", bold: true, double: true }),
+      ...plain("Testdruck (Bon)", width, { align: "center" }),
+      rule(width),
+      ...plain(`Papier: ${paper === "ROLL_58" ? "58" : "80"} mm, ${width} Zeichen`, width),
+      ...(printerName ? plain(`Drucker: ${printerName}`, width) : []),
+      ...plain(`Zeit: ${berlinDateTime(new Date().toISOString())}`, width),
+      { text: ruler },
+      ...plain("Umlaute: Ä Ö Ü ä ö ü ß", width),
+      ...columns("2x Pizza Spezial mit Käse und Brötchen", money(2550), width, "   ").map((text) => ({ text })),
+      rule(width),
+      ...plain("Drucker verbunden.", width, { align: "center", bold: true }),
+    ],
+  };
+}

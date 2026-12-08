@@ -15,6 +15,7 @@ export default async function AgentInvoicePage({
   const { claim } = await searchParams;
   const page = claim ? await printPageForClaim(jobId, claim) : null;
   if (!page) notFound();
+  if (page.paper !== "A4") notFound();
   if (!page.invoice) {
     return (
       <main className="min-h-screen bg-white p-6 text-forest">

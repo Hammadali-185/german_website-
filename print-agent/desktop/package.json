@@ -1,6 +1,6 @@
 {
   "name": "pizzablitz-printer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Pizza Blitz Drucker – Windows-Kopplung und automatischer Rechnungsdruck",
   "author": "Pizza Blitz Östringen",
@@ -40,10 +40,14 @@
         "filter": [
           "agent-core.mjs",
           "agent.mjs",
+          "escpos.mjs",
           "print-windows.mjs",
-          "package.json",
-          "node_modules/**"
+          "package.json"
         ]
+      },
+      {
+        "from": "node_modules/pdf-to-printer",
+        "to": "agent/node_modules/pdf-to-printer"
       }
     ],
     "win": {

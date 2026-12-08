@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld("pbPrinter", {
   setAutoStart: (enabled) => ipcRenderer.invoke("autostart:set", enabled),
   restartAgent: () => ipcRenderer.invoke("agent:restart"),
   disconnect: () => ipcRenderer.invoke("device:disconnect"),
+  scanPrinters: () => ipcRenderer.invoke("printers:scan"),
+  setupPrinter: (options) => ipcRenderer.invoke("printer:setup", options),
+  testPrinter: (printerName) => ipcRenderer.invoke("printer:test", printerName),
   onState: (handler) => {
     const listener = (_event, state) => handler(state);
     ipcRenderer.on("state", listener);

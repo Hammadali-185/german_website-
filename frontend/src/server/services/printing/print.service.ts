@@ -8,6 +8,7 @@ import type { InvoiceView } from "@/components/admin/InvoiceDocument";
 import { issueInvoiceForOrder } from "@/server/services/invoices/invoice.service";
 import { ensurePrintStorage } from "./print-schema";
 import { isQaOrder } from "@/server/services/orders/qa-order";
+import { buildThermalReceipt, buildThermalTestReceipt, type ReceiptPayload } from "./receipt-lines";
 
 const STALE_MS = 45_000;
 const ABANDON_MS = 3 * 60_000;
@@ -109,13 +110,14 @@ export async function processCheckoutPrint(orderId: string) {
       if (!printer) printerId = null;
     }
     if (settings.autoPrint && invoice.kind === "INVOICE") {
+      const paper = thermalPaper(settings.paper);
       await createJob({
         invoiceId: invoice.id,
         orderId,
         dedupeKey: "AUTO",
-        paper: "A4",
+        paper,
         printerId,
-        detail: "Automatischer Druckauftrag angelegt.",
+        detail: "Automatischer Bon-Druckauftrag angelegt.",
       });
     }
     await prisma.printIntent.update({ where: { id: intent.id }, data: { processedAt: new Date(), lastError: null } });
@@ -127,11 +129,39 @@ export async function processCheckoutPrint(orderId: string) {
   }
 }
 
+export type PrintPaperKind = "A4" | "ROLL_80" | "ROLL_58";
+
+/** Supported printer setups. ESC/POS models get raw bytes; anything else goes through its Windows driver as PDF. */
+export const PRINTER_MODELS = {
+  VRETTI_V330M: { label: "Vretti V330M (80 mm, ESC/POS)", mode: "ESCPOS" },
+  ESCPOS_GENERIC: { label: "Anderer ESC/POS-Bondrucker", mode: "ESCPOS" },
+  WINDOWS_DRIVER: { label: "Anderer Drucker (Windows-Treiber, PDF)", mode: "DRIVER_PDF" },
+} as const;
+export type PrinterModel = keyof typeof PRINTER_MODELS;
+
+function printerModelOf(value: string | null | undefined): PrinterModel {
+  return value && value in PRINTER_MODELS ? (value as PrinterModel) : "VRETTI_V330M";
+}
+
+function printModeFor(paper: PrintPaperKind, model: string | null | undefined): "ESCPOS" | "DRIVER_PDF" {
+  if (paper === "A4") return "DRIVER_PDF";
+  return PRINTER_MODELS[printerModelOf(model)].mode;
+}
+
+function thermalPaper(value: string | null | undefined): "ROLL_80" | "ROLL_58" {
+  return value === "ROLL_58" ? "ROLL_58" : "ROLL_80";
+}
+
+function pagePathForJob(jobId: string, claimToken: string, paper: PrintPaperKind) {
+  const path = paper === "A4" ? `/agent-invoice/${jobId}` : `/agent-receipt/${jobId}`;
+  return `${path}?claim=${encodeURIComponent(claimToken)}`;
+}
+
 async function createJob(input: {
   invoiceId: string | null;
   orderId: string | null;
   dedupeKey: string;
-  paper: "A4";
+  paper: PrintPaperKind;
   printerId: string | null;
   detail: string;
 }) {
@@ -227,7 +257,9 @@ export async function printingOverview() {
   return {
     settings,
     autoPrint: settings.autoPrint,
-    paper: "A4",
+    paper: thermalPaper(settings.paper),
+    printerModel: printerModelOf(settings.printerModel),
+    printerModels: Object.entries(PRINTER_MODELS).map(([id, model]) => ({ id, label: model.label, mode: model.mode })),
     agents: agents.map((agent) => {
       const fresh = Boolean(!agent.revokedAt && agent.lastSeenAt && now - agent.lastSeenAt.getTime() <= STALE_MS);
       const physicalOnline = agent.printers.some((printer) => printer.online && isPhysicalPrinter(printer.windowsName));
@@ -261,7 +293,12 @@ export async function printingOverview() {
   };
 }
 
-export async function updatePrintSettings(input: { autoPrint?: boolean; defaultPrinterId?: string | null }) {
+export async function updatePrintSettings(input: {
+  autoPrint?: boolean;
+  defaultPrinterId?: string | null;
+  paper?: "ROLL_80" | "ROLL_58";
+  printerModel?: PrinterModel;
+}) {
   await ensurePrintStorage();
   if (input.defaultPrinterId) {
     const printer = await prisma.printDevice.findUnique({ where: { id: input.defaultPrinterId }, include: { agent: true } });
@@ -272,11 +309,15 @@ export async function updatePrintSettings(input: { autoPrint?: boolean; defaultP
     update: {
       autoPrint: input.autoPrint,
       defaultPrinterId: input.defaultPrinterId === undefined ? undefined : input.defaultPrinterId,
+      paper: input.paper,
+      printerModel: input.printerModel,
     },
     create: {
       id: "default",
       autoPrint: input.autoPrint ?? true,
       defaultPrinterId: input.defaultPrinterId ?? null,
+      paper: input.paper ?? "ROLL_80",
+      printerModel: input.printerModel ?? "VRETTI_V330M",
     },
   });
 }
@@ -321,12 +362,22 @@ export function isPhysicalPrinter(name: string) {
   return !/microsoft print to pdf|xps document writer|onenote|fax|adobe pdf|cutepdf|pdf24|foxit/i.test(name);
 }
 
+/** The online physical printer of this agent that jobs go to. Null keeps jobs pending until a printer is back. */
 async function resolveConnectedPrinter(agentId: string, preferredName?: string) {
   const settings = await settingsRow();
   const current = settings.defaultPrinterId
     ? await prisma.printDevice.findUnique({ where: { id: settings.defaultPrinterId } })
     : null;
-  if (current?.online && isPhysicalPrinter(current.windowsName)) return current.id;
+  if (current && current.agentId === agentId) {
+    if (current.online && isPhysicalPrinter(current.windowsName)) return current.id;
+    return null;
+  }
+  // The saved printer belongs to another computer that is still running: that computer prints, not this one.
+  if (current) {
+    const owner = await prisma.printAgent.findUnique({ where: { id: current.agentId } });
+    const ownerFresh = owner && !owner.revokedAt && owner.lastSeenAt && Date.now() - owner.lastSeenAt.getTime() <= STALE_MS;
+    if (ownerFresh) return null;
+  }
   const devices = await prisma.printDevice.findMany({
     where: { agentId, online: true },
     orderBy: { windowsName: "asc" },
@@ -366,6 +417,8 @@ export async function claimNextJob(agentId: string) {
   await drainPrintIntents();
   await recoverAbandonedJobs();
   const printerId = await resolveConnectedPrinter(agentId);
+  // No online printer on this computer: leave every job PENDING so nothing is lost while the printer is off.
+  if (!printerId) return { job: null as null, waiting: "NO_PRINTER" as const };
   const claimToken = newToken();
   const rows = await prisma.$transaction(async (tx) => {
     return tx.$queryRaw<Array<{ id: string }>>`
@@ -373,7 +426,6 @@ export async function claimNextJob(agentId: string) {
         SELECT "id" FROM "PrintJob"
         WHERE "status" = 'PENDING'
           AND "attempts" < "maxAttempts"
-          AND ("printerId" IS NOT NULL OR ${printerId}::text IS NOT NULL)
         ORDER BY "createdAt" ASC
         FOR UPDATE SKIP LOCKED
         LIMIT 1
@@ -384,7 +436,7 @@ export async function claimNextJob(agentId: string) {
           "attempts" = job."attempts" + 1,
           "claimToken" = ${claimToken},
           "claimedByAgentId" = ${agentId},
-          "printerId" = COALESCE(job."printerId", ${printerId}),
+          "printerId" = ${printerId},
           "updatedAt" = NOW()
       FROM next_job
       WHERE job."id" = next_job."id"
@@ -392,15 +444,18 @@ export async function claimNextJob(agentId: string) {
     `;
   });
   const id = rows[0]?.id;
-  if (!id) return { job: null as null, waiting: printerId ? ("EMPTY" as const) : ("NO_PRINTER" as const) };
-  const job = await prisma.printJob.findUnique({ where: { id }, include: jobInclude });
+  if (!id) return { job: null as null, waiting: "EMPTY" as const };
+  const [job, settings] = await Promise.all([prisma.printJob.findUnique({ where: { id }, include: jobInclude }), settingsRow()]);
   if (!job) return { job: null as null, waiting: "EMPTY" as const };
+  const paper = (job.paper === "A4" || job.paper === "ROLL_58" || job.paper === "ROLL_80" ? job.paper : "ROLL_80") as PrintPaperKind;
   return {
     job: {
       id: job.id,
       claimToken,
-      paper: "A4" as const,
-      pagePath: `/agent-invoice/${job.id}?claim=${encodeURIComponent(claimToken)}`,
+      paper,
+      mode: printModeFor(paper, settings.printerModel),
+      receiptPath: paper === "A4" ? null : `/api/print-agent/jobs/${job.id}/receipt?claim=${encodeURIComponent(claimToken)}`,
+      pagePath: pagePathForJob(job.id, claimToken, paper),
       documentName: job.documentName || `pb-${job.id}.pdf`,
       invoiceNumber: job.invoice?.number ?? null,
       printerName: job.printer?.windowsName ?? null,
@@ -492,14 +547,33 @@ export async function printPageForClaim(jobId: string, claimToken: string) {
   await ensurePrintStorage();
   const job = await printableInvoice(jobId, claimToken);
   if (!job) return null;
-  return { testPage: !job.invoice, invoice: job.invoice ? invoiceView(job.invoice) : null };
+  const paper = (job.paper === "A4" || job.paper === "ROLL_58" || job.paper === "ROLL_80" ? job.paper : "ROLL_80") as PrintPaperKind;
+  return {
+    testPage: !job.invoice,
+    paper,
+    invoice: job.invoice ? invoiceView(job.invoice) : null,
+  };
 }
 
 export async function jobDocument(agentId: string, jobId: string, claimToken: string) {
   await ensurePrintStorage();
   const job = await printableInvoice(jobId, claimToken);
   if (!job || job.claimedByAgentId !== agentId) throw new HttpError(404, "Druckauftrag nicht gefunden.", "PRINT_JOB");
-  return { pagePath: `/agent-invoice/${job.id}?claim=${encodeURIComponent(claimToken)}` };
+  const paper = (job.paper === "A4" || job.paper === "ROLL_58" || job.paper === "ROLL_80" ? job.paper : "ROLL_80") as PrintPaperKind;
+  return { pagePath: pagePathForJob(job.id, claimToken, paper) };
+}
+
+/** ESC/POS lines for the claiming agent, built from the stored invoice snapshot. */
+export async function receiptForClaim(agentId: string, jobId: string, claimToken: string): Promise<ReceiptPayload> {
+  await ensurePrintStorage();
+  const job = await printableInvoice(jobId, claimToken);
+  if (!job || job.claimedByAgentId !== agentId) throw new HttpError(404, "Druckauftrag nicht gefunden.", "PRINT_JOB");
+  const paper = thermalPaper(job.paper);
+  if (!job.invoice) {
+    const printer = job.printerId ? await prisma.printDevice.findUnique({ where: { id: job.printerId } }) : null;
+    return buildThermalTestReceipt(paper, printer?.windowsName ?? null);
+  }
+  return buildThermalReceipt(invoiceView(job.invoice), paper);
 }
 
 export async function reportJob(
@@ -561,7 +635,13 @@ export async function retryPrintJob(id: string) {
   return presentJob(updated);
 }
 
+/** Manual A4 reprint is not used by the agent queue; Admin Rechnungen still uses browser Drucken / PDF. */
 export async function reprintInvoice(invoiceId: string) {
+  return reprintReceipt(invoiceId);
+}
+
+/** Queue another thermal POS receipt for an existing invoice snapshot. */
+export async function reprintReceipt(invoiceId: string) {
   await ensurePrintStorage();
   const invoice = await prisma.invoice.findUnique({ where: { id: invoiceId } });
   if (!invoice) throw new HttpError(404, "Rechnung nicht gefunden.", "PRINT_JOB");
@@ -570,9 +650,9 @@ export async function reprintInvoice(invoiceId: string) {
     invoiceId: invoice.id,
     orderId: invoice.orderId,
     dedupeKey: `REPRINT:${randomUUID()}`,
-    paper: "A4",
+    paper: thermalPaper(settings.paper),
     printerId: settings.defaultPrinterId,
-    detail: "Manueller Nachdruck angelegt.",
+    detail: "Manueller Bon-Nachdruck angelegt.",
   });
   return presentJob(await prisma.printJob.findUniqueOrThrow({ where: { id: job.id }, include: jobInclude }));
 }
@@ -581,13 +661,14 @@ export async function queueTestPage(printerId: string) {
   await ensurePrintStorage();
   const printer = await prisma.printDevice.findUnique({ where: { id: printerId }, include: { agent: true } });
   if (!printer || printer.agent.revokedAt) throw new HttpError(400, "Dieser Drucker ist nicht registriert.", "PRINTER");
+  const settings = await settingsRow();
   const job = await createJob({
     invoiceId: null,
     orderId: null,
     dedupeKey: `TEST:${randomUUID()}`,
-    paper: "A4",
+    paper: thermalPaper(settings.paper),
     printerId: printer.id,
-    detail: "Testseite.",
+    detail: "Testbon.",
   });
   return presentJob(await prisma.printJob.findUniqueOrThrow({ where: { id: job.id }, include: jobInclude }));
 }

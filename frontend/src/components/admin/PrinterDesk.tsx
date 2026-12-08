@@ -38,6 +38,7 @@ type Job = {
   status: string;
   statusLabel: string;
   connectionLabel: string;
+  paper?: "A4" | "ROLL_80" | "ROLL_58";
   attempts: number;
   maxAttempts: number;
   lastError: string | null;
@@ -48,7 +49,10 @@ type Job = {
 
 type Overview = {
   autoPrint: boolean;
-  settings: { defaultPrinterId: string | null };
+  paper?: "ROLL_80" | "ROLL_58" | "A4";
+  printerModel?: string;
+  printerModels?: Array<{ id: string; label: string; mode: string }>;
+  settings: { defaultPrinterId: string | null; paper?: string };
   agents: Agent[];
   jobs: Job[];
   counts: Record<string, number>;
@@ -56,10 +60,16 @@ type Overview = {
   pendingPairings?: PendingPairing[];
 };
 
+function paperLabel(paper: string | null | undefined) {
+  if (paper === "ROLL_58") return "58 mm Bon";
+  if (paper === "A4") return "A4";
+  return "80 mm Bon";
+}
+
 function stateLabel(agent: Agent) {
   if (agent.revokedAt || agent.connectionState === "revoked") return "Getrennt";
   if (agent.connectionState === "online") return "Verbunden";
-  if (agent.connectionState === "online_no_printer") return "Online – kein physischer Drucker erkannt";
+  if (agent.connectionState === "online_no_printer") return "Online – Bondrucker noch nicht in Windows eingerichtet";
   if (agent.connected) return "Verbunden";
   return "Offline";
 }
@@ -71,6 +81,7 @@ export function PrinterDesk() {
   const [pairingCode, setPairingCode] = useState("");
   const [selectedPrinterId, setSelectedPrinterId] = useState("");
   const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [paperWidth, setPaperWidth] = useState<"ROLL_80" | "ROLL_58">("ROLL_80");
   const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState(false);
 
@@ -80,6 +91,8 @@ export function PrinterDesk() {
       .then((next) => {
         if (cancelled) return;
         setData(next);
+        const nextPaper = next.paper === "ROLL_58" || next.settings?.paper === "ROLL_58" ? "ROLL_58" : "ROLL_80";
+        setPaperWidth(nextPaper);
         const active = next.agents.find((agent) => !agent.revokedAt) ?? next.agents[0];
         if (active) {
           setSelectedAgentId((current) => current || active.id);
@@ -140,9 +153,9 @@ export function PrinterDesk() {
     try {
       await api("/api/admin/printing/settings", {
         method: "PATCH",
-        body: JSON.stringify({ defaultPrinterId: selectedPrinterId, autoPrint: true }),
+        body: JSON.stringify({ defaultPrinterId: selectedPrinterId, autoPrint: true, paper: paperWidth }),
       });
-      setNotice("Drucker gespeichert. Neue Bestellungen werden automatisch gedruckt.");
+      setNotice("Thermodrucker gespeichert. Neue Bestellungen drucken den POS-Bon automatisch.");
       setTick((value) => value + 1);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Speichern fehlgeschlagen.");
@@ -161,10 +174,46 @@ export function PrinterDesk() {
     setError("");
     try {
       await api("/api/admin/printing/test", { method: "POST", body: JSON.stringify({ printerId }) });
-      setNotice("Testseite liegt in der Warteschlange. Gesendet bedeutet noch nicht, dass Papier herauskam.");
+      setNotice("Testbon liegt in der Warteschlange. Gesendet bedeutet noch nicht, dass Papier herauskam.");
       setTick((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Testseite fehlgeschlagen.");
+      setError(caught instanceof Error ? caught.message : "Testdruck fehlgeschlagen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function savePrinterModel(next: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/admin/printing/settings", {
+        method: "PATCH",
+        body: JSON.stringify(next === "VRETTI_V330M" ? { printerModel: next, paper: "ROLL_80" } : { printerModel: next }),
+      });
+      if (next === "VRETTI_V330M") setPaperWidth("ROLL_80");
+      setNotice("Druckermodell gespeichert.");
+      setTick((value) => value + 1);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Druckermodell konnte nicht gespeichert werden.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function savePaperWidth(next: "ROLL_80" | "ROLL_58") {
+    setPaperWidth(next);
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/admin/printing/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ paper: next }),
+      });
+      setNotice(next === "ROLL_58" ? "Bonbreite 58 mm gespeichert." : "Bonbreite 80 mm gespeichert.");
+      setTick((value) => value + 1);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Papierbreite konnte nicht gespeichert werden.");
     } finally {
       setBusy(false);
     }
@@ -195,8 +244,8 @@ export function PrinterDesk() {
         <p className="text-[11px] uppercase tracking-[0.16em] text-mute">Druckerverbindung</p>
         <h1 className="mt-1 font-display text-3xl leading-none">Drucker verbinden</h1>
         <p className="mt-3 max-w-2xl text-sm text-mute">
-          Installieren Sie „Pizza Blitz Drucker“ auf dem Kassen-PC. Die App zeigt einen kurzen Code. Geben Sie den Code hier ein –
-          ohne Token, ohne PowerShell.
+          Installieren Sie „Pizza Blitz Drucker“ auf dem Kassen-PC und wählen Sie den Thermodrucker (80 mm POS-Bon). Die A4-Rechnung
+          unter Rechnungen bleibt unverändert. Die App zeigt einen kurzen Code – ohne Token, ohne PowerShell.
         </p>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">
@@ -268,15 +317,44 @@ export function PrinterDesk() {
               <span className="text-mute"> · {stateLabel(activeAgent)}</span>
             </p>
 
+            <label className="grid gap-1 text-sm">
+              Druckermodell
+              <select
+                className="rounded-lg border border-forest/15 px-3 py-2"
+                value={data?.printerModel ?? "VRETTI_V330M"}
+                onChange={(event) => void savePrinterModel(event.target.value)}
+                disabled={busy}
+              >
+                {(data?.printerModels ?? [{ id: "VRETTI_V330M", label: "Vretti V330M (80 mm, ESC/POS)", mode: "ESCPOS" }]).map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.label}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs text-mute">
+                ESC/POS-Modelle bekommen den Bon direkt als Druckerbefehle (schnell, mit Umlauten und Abschnitt). „Windows-Treiber“
+                nur für Drucker ohne ESC/POS.
+              </span>
+            </label>
+
             {physicalPrinters.length === 0 ? (
-              <p className="text-sm text-mute">
-                {activeAgent.connected
-                  ? "Online, aber kein physischer Drucker erkannt. Bitte Drucker in Windows installieren und die App kurz warten lassen."
-                  : "Computer offline. Prüfen Sie, ob die Pizza-Blitz-Drucker-App auf dem Kassen-PC läuft."}
-              </p>
+              <div className="rounded-xl border border-brand/20 bg-paper p-3 text-sm">
+                {activeAgent.connected ? (
+                  <>
+                    <p className="font-medium">Der PC ist verbunden, aber Windows hat noch keinen Bondrucker.</p>
+                    <ol className="mt-2 list-decimal space-y-1 pl-5 text-mute">
+                      <li>Vretti V330M einschalten und per USB-Kabel (oder LAN) mit dem Kassen-PC verbinden.</li>
+                      <li>In der App „Pizza Blitz Drucker“ auf <strong>Per USB einrichten</strong> klicken (bzw. IP eingeben → Per LAN einrichten) und die Windows-Frage mit „Ja“ bestätigen.</li>
+                      <li>In der App <strong>Testdruck (lokal)</strong> drücken. Danach erscheint der Drucker hier innerhalb von ca. 20 Sekunden.</li>
+                    </ol>
+                  </>
+                ) : (
+                  <p className="text-mute">Computer offline. Prüfen Sie, ob die App „Pizza Blitz Drucker“ auf dem Kassen-PC läuft und Internet hat.</p>
+                )}
+              </div>
             ) : (
               <label className="grid gap-1 text-sm">
-                Drucker auswählen
+                Thermodrucker auswählen
                 <select
                   className="rounded-lg border border-forest/15 px-3 py-2"
                   value={selectedPrinterId}
@@ -295,10 +373,25 @@ export function PrinterDesk() {
               </label>
             )}
 
+            <label className="grid gap-1 text-sm">
+              Bonbreite
+              <select
+                className="rounded-lg border border-forest/15 px-3 py-2"
+                value={paperWidth}
+                onChange={(event) => void savePaperWidth(event.target.value as "ROLL_80" | "ROLL_58")}
+                disabled={busy}
+              >
+                <option value="ROLL_80">80 mm (Standard)</option>
+                <option value="ROLL_58">58 mm (nur wenn der Drucker das verlangt)</option>
+              </select>
+            </label>
+
             {savedPrinter ? (
               <p className="text-sm text-mute">
-                Gespeicherter Drucker: <strong>{savedPrinter.windowsName}</strong>
-                {data?.autoPrint ? " · Automatischer Druck an" : " · Automatischer Druck aus"}
+                Gespeicherter Thermodrucker: <strong>{savedPrinter.windowsName}</strong>
+                {" · "}
+                {paperLabel(paperWidth)}
+                {data?.autoPrint ? " · Automatischer Bondruck an" : " · Automatischer Bondruck aus"}
               </p>
             ) : null}
 
@@ -348,7 +441,7 @@ export function PrinterDesk() {
                     .finally(() => setBusy(false));
                 }}
               />
-              Nach dem Speichern einer Bestellung automatisch drucken
+              Nach dem Speichern einer Bestellung den POS-Bon automatisch drucken
             </label>
           </div>
         ) : null}
@@ -372,7 +465,8 @@ export function PrinterDesk() {
         <table className="min-w-[760px] w-full text-left text-sm">
           <thead className="border-b border-forest/10 text-mute">
             <tr>
-              <th className="px-3 py-3">Rechnung</th>
+              <th className="px-3 py-3">Beleg</th>
+              <th>Format</th>
               <th>Status</th>
               <th>Drucker</th>
               <th>Versuche</th>
@@ -383,7 +477,8 @@ export function PrinterDesk() {
           <tbody>
             {data?.jobs.map((job) => (
               <tr key={job.id} className="border-b border-forest/5">
-                <td className="px-3 py-3">{job.invoice?.number ?? "Testseite"}</td>
+                <td className="px-3 py-3">{job.invoice?.number ?? "Testbon"}</td>
+                <td>{paperLabel(job.paper)}</td>
                 <td>
                   {job.statusLabel}
                   <br />
@@ -413,7 +508,7 @@ export function PrinterDesk() {
             ))}
             {data && data.jobs.length === 0 ? (
               <tr>
-                <td className="px-3 py-6 text-mute" colSpan={6}>
+                <td className="px-3 py-6 text-mute" colSpan={7}>
                   Keine Druckaufträge.
                 </td>
               </tr>

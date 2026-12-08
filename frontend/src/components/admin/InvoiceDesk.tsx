@@ -205,7 +205,7 @@ export function InvoiceDesk() {
                 <td>{formatEuro(invoice.totalCents)}</td>
                 <td className="space-x-2 whitespace-nowrap pr-3 text-right">
                   <button className="underline" type="button" onClick={() => openInvoice(invoice.id).catch((caught) => setError(caught instanceof Error ? caught.message : "Öffnen fehlgeschlagen."))}>Ansehen</button>
-                  <button className="underline" type="button" onClick={() => api(`/api/admin/printing/reprint`, { method: "POST", body: JSON.stringify({ invoiceId: invoice.id }) }).then(() => { setNotice("Nachdruck liegt in der Warteschlange."); setTick((value) => value + 1); }).catch((caught) => setError(caught instanceof Error ? caught.message : "Nachdruck fehlgeschlagen."))}>Nachdruck</button>
+                  <button className="underline" type="button" onClick={() => api(`/api/admin/printing/reprint`, { method: "POST", body: JSON.stringify({ invoiceId: invoice.id }) }).then(() => { setNotice("POS-Bon-Nachdruck liegt in der Warteschlange."); setTick((value) => value + 1); }).catch((caught) => setError(caught instanceof Error ? caught.message : "Nachdruck fehlgeschlagen."))}>Bon nachdrucken</button>
                   <button className="underline" type="button" onClick={() => window.open(`/admin/invoices/${invoice.id}/print`, "_blank", "noopener")}>Drucken</button>
                   <button className="underline" type="button" onClick={() => downloadPdf(invoice).catch((caught) => setError(caught instanceof Error ? caught.message : "PDF fehlgeschlagen."))}>PDF</button>
                 </td>
