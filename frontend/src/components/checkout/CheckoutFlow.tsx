@@ -1,6 +1,7 @@
 "use client";
 
 import { CartCatalogSync } from "@/components/cart/CartCatalogSync";
+import { OrderProgressCard } from "@/components/checkout/OrderProgressCard";
 import { AddressLookup, type AddressSuggestion } from "@/components/delivery/AddressLookup";
 import { PaypalManualPanel, type PaypalManualInfo } from "@/components/payments/PaypalManualPanel";
 import { api } from "@/lib/api";
@@ -9,7 +10,7 @@ import { startPolling } from "@/lib/order-sync-client";
 import { formatEuro } from "@/lib/format";
 import { priceCartLine, useCart } from "@/store/cart";
 import type { Restaurant } from "@/types/catalog";
-import { customerStatusMessage, OUTSIDE_DELIVERY_RADIUS_MESSAGE, pickDeliveryArea, statusLabel, withinDeliveryRadius } from "@pizzablitz/shared";
+import { OUTSIDE_DELIVERY_RADIUS_MESSAGE, pickDeliveryArea, withinDeliveryRadius } from "@pizzablitz/shared";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -83,7 +84,7 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
   const [methods, setMethods] = useState<Method[]>([]);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [error, setError] = useState("");
-  const [orderNumber, setOrderNumber] = useState<number | null>(null);
+  const [orderPlaced, setOrderPlaced] = useState(false);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [orderStatus, setOrderStatus] = useState("PENDING");
   const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
@@ -213,7 +214,7 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
           })),
         }),
       });
-      setOrderNumber(order.publicNumber);
+      setOrderPlaced(true);
       setOrderId(order.id);
       setOrderStatus(order.status);
       setPaymentStatus(order.payment?.status ?? null);
@@ -233,17 +234,15 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
     }
   }
 
-  if (orderNumber) {
+  if (orderPlaced) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16">
-        <p className="text-xs uppercase tracking-[0.2em] text-brand">Bestellung aufgenommen</p>
-        <h1 className="mt-3 font-display text-5xl">Nr. {orderNumber}</h1>
+        <OrderProgressCard status={orderStatus} fulfillment={fulfillment} />
         <p className="mt-4 text-mute">
-          {customerStatusMessage(orderStatus, fulfillment)} Der Status wird hier aktualisiert. Es wird keine E-Mail und keine SMS verschickt.
+          Der Status wird hier aktualisiert. Es wird keine E-Mail und keine SMS verschickt.
           {paymentMethod === "CASH" ? " Bei Barzahlung wird der Betrag bei Übergabe kassiert." : ""}
           {paymentMethod === "PAYPAL" ? " Bei PayPal bitte zuerst überweisen und danach die Transaktions-ID hier eintragen." : ""}
         </p>
-        <p className="mt-3 text-sm">{statusLabel(orderStatus, fulfillment)}</p>
         {paymentStatus ? <p className="mt-1 text-sm text-mute">Zahlung: {paymentStatus === "PAID" ? "Bezahlt" : paymentStatus === "PENDING" ? "Offen / Prüfung ausstehend" : paymentStatus === "FAILED" ? "Fehlgeschlagen" : paymentStatus}</p> : null}
         <p className="mt-1 text-xs text-mute">{live ? "Live verbunden" : "Live getrennt, der Status wird weiterhin abgefragt."}</p>
         {paypalInfo && trackingToken ? (

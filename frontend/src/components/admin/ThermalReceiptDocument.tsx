@@ -1,5 +1,5 @@
 import { formatEuro, formatGermanDate } from "@/lib/format";
-import { orderCode } from "@pizzablitz/shared";
+import { itemLineText } from "@/server/services/printing/receipt-lines";
 import type { InvoiceView } from "./InvoiceDocument";
 
 const methodLabel: Record<string, string> = { CASH: "Bar", PAYPAL: "PayPal", CARD: "Karte", SOFORT: "Sofort" };
@@ -48,9 +48,6 @@ export function ThermalReceiptDocument({
 
       <section>
         <p>
-          <strong>Bestellung {orderCode(invoice.orderPublicNumber)}</strong>
-        </p>
-        <p>
           {formatGermanDate(invoice.issuedAt)} {issuedAtTime(invoice.issuedAt)}
         </p>
         <p>Rechnung {invoice.number}</p>
@@ -78,13 +75,9 @@ export function ThermalReceiptDocument({
         {invoice.items.map((item) => (
           <div key={item.id} className="item">
             <div className="item-row">
-              <span className="qty">{item.quantity}×</span>
-              <span className="name">{item.description.split("\n")[0]}</span>
+              <span className="name">{itemLineText(item.quantity, item.description)}</span>
               <span className="price">{formatEuro(item.lineTotalCents)}</span>
             </div>
-            {item.description.includes("\n") ? (
-              <p className="extras">{item.description.split("\n").slice(1).join(" · ")}</p>
-            ) : null}
           </div>
         ))}
       </section>

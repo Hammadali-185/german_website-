@@ -1,4 +1,3 @@
-import { orderCode } from "@pizzablitz/shared";
 import type { InvoiceView } from "@/components/admin/InvoiceDocument";
 
 /** One printable line for an ESC/POS thermal printer. Text is already wrapped to the column width. */
@@ -51,7 +50,12 @@ export function toPrinterText(value: string) {
 }
 
 export function wrapText(text: string, width: number): string[] {
-  const words = toPrinterText(text).split(" ").filter(Boolean);
+  const words: string[] = [];
+  // "+" stays glued to its add-on so a line never ends with a lone "+".
+  for (const word of toPrinterText(text).split(" ").filter(Boolean)) {
+    if (words.at(-1) === "+") words[words.length - 1] = `+ ${word}`;
+    else words.push(word);
+  }
   const lines: string[] = [];
   let current = "";
   for (let word of words) {
@@ -115,6 +119,19 @@ function plain(text: string, width: number, options: Omit<ReceiptLine, "text"> =
   return wrapText(text, effective).map((line) => ({ ...options, text: line }));
 }
 
+/**
+ * "2x Hamburger + Käse, + Bacon": add-ons stay on the item line and only wrap when the row is full,
+ * so five extras cost one or two lines of roll instead of five.
+ */
+export function itemLineText(quantity: number, description: string) {
+  const [name = "", ...details] = description
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const extras = details.map((detail) => (/% Rabatt/.test(detail) ? `(${detail})` : `+ ${detail}`));
+  return [`${quantity}x ${name}`, extras.join(", ")].filter(Boolean).join(" ");
+}
+
 /** Thermal POS receipt built only from the stored invoice snapshot. */
 export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper): ReceiptPayload {
   const width = receiptColumns(paper);
@@ -132,7 +149,6 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper): 
   if (business.email) lines.push(...plain(business.email, width, { align: "center" }));
   lines.push(rule(width));
 
-  lines.push(...plain(`Bestellung ${orderCode(invoice.orderPublicNumber)}`, width, { bold: true, double: true }));
   lines.push(...plain(berlinDateTime(invoice.issuedAt), width));
   lines.push(...plain(`Rechnung ${invoice.number}`, width));
   lines.push(...plain(delivery ? "LIEFERUNG" : "ABHOLUNG", width, { bold: true, double: true }));
@@ -148,12 +164,8 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper): 
   lines.push(rule(width));
 
   for (const item of invoice.items) {
-    const [name = "", ...details] = item.description.split("\n").map((part) => part.trim());
-    const row = columns(`${item.quantity}x ${name}`, money(item.lineTotalCents), width, "   ");
-    lines.push({ text: row[0] ?? "", bold: true });
-    for (const extra of row.slice(1)) lines.push({ text: extra, bold: true });
-    for (const detail of details.filter(Boolean)) {
-      for (const wrapped of wrapText(detail, width - 5)) lines.push({ text: `   + ${wrapped}` });
+    for (const text of columns(itemLineText(item.quantity, item.description), money(item.lineTotalCents), width, "   ")) {
+      lines.push({ text, bold: true });
     }
   }
   lines.push(rule(width));

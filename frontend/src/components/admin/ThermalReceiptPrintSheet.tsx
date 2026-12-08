@@ -46,15 +46,11 @@ export function ThermalReceiptPrintSheet({
     .thermal-receipt .item { margin-bottom: 4px; }
     .thermal-receipt .item-row {
       display: grid;
-      grid-template-columns: 1.6em 1fr auto;
+      grid-template-columns: 1fr auto;
       gap: 4px;
       align-items: start;
     }
-    .thermal-receipt .name { word-break: break-word; }
-    .thermal-receipt .extras {
-      margin: 1px 0 0 1.6em;
-      font-size: 0.92em;
-    }
+    .thermal-receipt .name { word-break: break-word; padding-left: 1.6em; text-indent: -1.6em; }
     .thermal-receipt .totals .total-row,
     .thermal-receipt .total-row {
       display: flex;

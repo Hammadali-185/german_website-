@@ -327,6 +327,32 @@ describe("automatic thermal receipt print queue", () => {
     expect(await prisma.invoice.count({ where: { orderId: order.id } })).toBe(1);
   });
 
+  it("sends a leftover A4 job to the thermal printer as a readable receipt, not a shrunk A4 page", async () => {
+    const created = await createPrintAgent("QA Legacy A4");
+    agentIds.push(created.agent.id);
+    await recordPrinters(created.agent.id, [{ name: "POS-80", online: true }]);
+    const printer = await prisma.printDevice.findFirstOrThrow({ where: { agentId: created.agent.id, windowsName: "POS-80" } });
+    await updatePrintSettings({ autoPrint: true, defaultPrinterId: printer.id, printerModel: "VRETTI_V330M" });
+    const order = await makeOrder("legacy a4 job");
+    await processCheckoutPrint(order.id);
+    const job = await prisma.printJob.findFirstOrThrow({ where: { orderId: order.id, dedupeKey: "AUTO" } });
+    await prisma.printJob.update({ where: { id: job.id }, data: { paper: "A4" } });
+    await prisma.printJob.updateMany({
+      where: { status: { in: ["PENDING", "PROCESSING"] }, NOT: { id: job.id } },
+      data: { status: "FAILED", lastError: "Testisolation." },
+    });
+
+    const claimed = await claimNextJob(created.agent.id);
+    expect(claimed.job?.id).toBe(job.id);
+    expect(claimed.job?.mode).toBe("ESCPOS");
+    expect(claimed.job?.paper).toBe("ROLL_80");
+    expect(claimed.job?.receiptPath).toContain("/receipt");
+    const receipt = await receiptForClaim(created.agent.id, job.id, claimed.job!.claimToken);
+    expect(receipt.widthChars).toBe(48);
+    expect(receipt.lines.every((line) => line.text.length <= 48)).toBe(true);
+    await updatePrintSettings({ defaultPrinterId: null });
+  });
+
   it("heartbeat replaces older pairings with the same computer name", async () => {
     const first = await createPrintAgent("DESKTOP-QA");
     agentIds.push(first.agent.id);

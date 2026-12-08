@@ -489,9 +489,15 @@ export async function claimNextJob(agentId: string) {
   });
   const id = rows[0]?.id;
   if (!id) return { job: null as null, waiting: "EMPTY" as const };
-  const [job, settings] = await Promise.all([prisma.printJob.findUnique({ where: { id }, include: jobInclude }), settingsRow()]);
-  if (!job) return { job: null as null, waiting: "EMPTY" as const };
-  const paper = (job.paper === "A4" || job.paper === "ROLL_58" || job.paper === "ROLL_80" ? job.paper : "ROLL_80") as PrintPaperKind;
+  const [claimed, settings] = await Promise.all([prisma.printJob.findUnique({ where: { id }, include: jobInclude }), settingsRow()]);
+  if (!claimed) return { job: null as null, waiting: "EMPTY" as const };
+  // The agent only drives the thermal printer; an A4 page shrunk onto an 80 mm roll is unreadable.
+  // Legacy A4 jobs (queued before thermal receipts) are printed as a receipt instead.
+  const job =
+    claimed.paper === "A4"
+      ? await prisma.printJob.update({ where: { id }, data: { paper: thermalPaper(settings.paper) }, include: jobInclude })
+      : claimed;
+  const paper = thermalPaper(job.paper) as PrintPaperKind;
   return {
     job: {
       id: job.id,

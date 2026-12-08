@@ -92,6 +92,39 @@ describe("thermal receipt lines", () => {
     expect(lines[index + 1]?.startsWith("   ")).toBe(true);
   });
 
+  it("keeps add-ons on the item line, comma separated, and wraps only when the row is full", () => {
+    const burger: InvoiceView = {
+      ...invoice,
+      items: [
+        { id: "b", position: 1, description: "Hamburger\nKäse\nBacon", quantity: 1, unitPriceCents: 950, lineTotalCents: 950 },
+        {
+          id: "c",
+          position: 2,
+          description: "Cheeseburger\nKäse\nBacon\nJalapeños\nZwiebeln\nSpiegelei\nExtra Soße",
+          quantity: 2,
+          unitPriceCents: 1_100,
+          lineTotalCents: 2_200,
+        },
+      ],
+    };
+    const lines = buildThermalReceipt(burger, "ROLL_80").lines.map((line) => line.text);
+    const short = lines.find((line) => line.startsWith("1x Hamburger"));
+    expect(short).toMatch(/^1x Hamburger \+ Käse, \+ Bacon\s+9,50$/);
+    const start = lines.findIndex((line) => line.startsWith("2x Cheeseburger"));
+    const block = [lines[start]!, ...lines.slice(start + 1).filter((_, i, rest) => rest.slice(0, i + 1).every((l) => l.startsWith("   ")))];
+    expect(block.length).toBeLessThanOrEqual(3);
+    expect(block[0]!.endsWith("22,00")).toBe(true);
+    expect(block.join(" ")).toContain("+ Spiegelei");
+    expect(block.every((line) => line.length <= 48 && !/\+$/.test(line.trimEnd()))).toBe(true);
+  });
+
+  it("does not print the order number", () => {
+    const text = buildThermalReceipt(invoice, "ROLL_80").lines.map((line) => line.text).join("\n");
+    expect(text).not.toMatch(/^Bestellung /m);
+    expect(text).not.toMatch(/PB-?0*42\b/);
+    expect(text).toContain("RE-2026-0042");
+  });
+
   it("omits delivery address and fee for pickup", () => {
     const pickup = buildThermalReceipt(
       {

@@ -382,6 +382,10 @@ function OrderPrintActions({ orderId }: { orderId: string }) {
           {busy === "invoice" ? "Wird geöffnet…" : "Rechnung drucken (A4)"}
         </button>
       </div>
+      <p className="mt-2 text-xs text-neutral-500">
+        Bondrucker (POS-80): immer „Bon drucken“. „Rechnung drucken (A4)“ nur für einen normalen A4-Drucker – auf dem Bondrucker
+        wird die Schrift winzig und unlesbar.
+      </p>
       {message ? (
         <p role="status" className={`mt-2 text-xs ${message.error ? "text-[#C8102E]" : "text-neutral-600"}`}>
           {message.text}
