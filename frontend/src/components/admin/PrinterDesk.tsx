@@ -93,9 +93,10 @@ export function PrinterDesk() {
         setData(next);
         const nextPaper = next.paper === "ROLL_58" || next.settings?.paper === "ROLL_58" ? "ROLL_58" : "ROLL_80";
         setPaperWidth(nextPaper);
-        const active = next.agents.find((agent) => !agent.revokedAt) ?? next.agents[0];
+        const active = next.agents.find((agent) => agent.connected) ?? next.agents.find((agent) => !agent.revokedAt);
+        const live = next.agents.filter((agent) => !agent.revokedAt);
         if (active) {
-          setSelectedAgentId((current) => current || active.id);
+          setSelectedAgentId((current) => (current && live.some((agent) => agent.id === current) ? current : active.id));
           const preferred =
             next.settings.defaultPrinterId &&
             active.printers.some((printer) => printer.id === next.settings.defaultPrinterId)
@@ -103,7 +104,9 @@ export function PrinterDesk() {
               : active.printers.find((printer) => printer.physical !== false && printer.online)?.id ||
                 active.printers[0]?.id ||
                 "";
-          setSelectedPrinterId((current) => current || preferred || "");
+          setSelectedPrinterId((current) =>
+            current && live.some((agent) => agent.printers.some((printer) => printer.id === current)) ? current : preferred || "",
+          );
         }
       })
       .catch((caught) => {
@@ -116,8 +119,10 @@ export function PrinterDesk() {
 
   useEffect(() => startPolling({ intervalMs: 10000, hiddenIntervalMs: 20000, onTick: async () => setTick((value) => value + 1) }), []);
 
-  const agents = data?.agents ?? [];
-  const activeAgent = agents.find((agent) => agent.id === selectedAgentId) ?? agents.find((agent) => !agent.revokedAt) ?? null;
+  // Disconnected (revoked) computers are history only; listing them invites saving a printer nobody collects from.
+  const agents = (data?.agents ?? []).filter((agent) => !agent.revokedAt);
+  const activeAgent =
+    agents.find((agent) => agent.id === selectedAgentId) ?? agents.find((agent) => agent.connected) ?? agents[0] ?? null;
   const physicalPrinters = useMemo(
     () => (activeAgent?.printers ?? []).filter((printer) => printer.physical !== false),
     [activeAgent],
@@ -144,8 +149,8 @@ export function PrinterDesk() {
   }
 
   async function savePrinter() {
-    if (!selectedPrinterId) {
-      setError("Bitte einen Drucker auswählen.");
+    if (!selectedPrinterId || !physicalPrinters.some((printer) => printer.id === selectedPrinterId)) {
+      setError("Bitte einen Drucker des verbundenen Computers auswählen.");
       return;
     }
     setBusy(true);

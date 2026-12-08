@@ -249,7 +249,11 @@ export async function printingOverview() {
   await recoverAbandonedJobs();
   const [settings, agents, jobs, counts] = await Promise.all([
     settingsRow(),
-    prisma.printAgent.findMany({ orderBy: { createdAt: "asc" }, include: { printers: { orderBy: { windowsName: "asc" } } } }),
+    // Live computers first, newest contact first, so Admin never pre-selects an old pairing by accident.
+    prisma.printAgent.findMany({
+      orderBy: [{ revokedAt: { sort: "desc", nulls: "first" } }, { lastSeenAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
+      include: { printers: { orderBy: { windowsName: "asc" } } },
+    }),
     prisma.printJob.findMany({ orderBy: { createdAt: "desc" }, take: 50, include: jobInclude }),
     prisma.printJob.groupBy({ by: ["status"], _count: { _all: true } }),
   ]);
@@ -277,6 +281,8 @@ export async function printingOverview() {
         connectionState,
         printers: agent.printers.map((printer) => ({
           ...printer,
+          // A computer that stopped reporting cannot vouch for its printers.
+          online: fresh && printer.online,
           physical: isPhysicalPrinter(printer.windowsName),
           isDefault: printer.id === settings.defaultPrinterId,
           connectionLabel:
@@ -383,7 +389,11 @@ async function resolveConnectedPrinter(agentId: string, preferredName?: string) 
     orderBy: { windowsName: "asc" },
   });
   const physical = devices.filter((device) => isPhysicalPrinter(device.windowsName));
-  const chosen = physical.find((device) => device.windowsName === preferredName) ?? physical[0];
+  // Same Windows name as the saved printer first: a re-paired PC keeps printing on the printer the owner chose.
+  const chosen =
+    physical.find((device) => device.windowsName === current?.windowsName) ??
+    physical.find((device) => device.windowsName === preferredName) ??
+    physical[0];
   if (!chosen) return null;
   await prisma.printSettings.update({ where: { id: "default" }, data: { defaultPrinterId: chosen.id } });
   return chosen.id;

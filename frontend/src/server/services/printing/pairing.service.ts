@@ -155,6 +155,11 @@ export async function completePrintPairing(claimToken: string) {
       data: { consumedAt: new Date(), agentId: created.id },
     });
     if (consumed.count !== 1) throw new HttpError(409, "Kopplung wurde bereits abgeschlossen.", "PAIRING_USED");
+    // Re-pairing the same PC replaces its old entry; otherwise jobs can stay routed to a token nobody uses anymore.
+    await tx.printAgent.updateMany({
+      where: { id: { not: created.id }, name: created.name, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
     return created;
   });
 
