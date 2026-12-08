@@ -327,6 +327,23 @@ describe("automatic thermal receipt print queue", () => {
     expect(await prisma.invoice.count({ where: { orderId: order.id } })).toBe(1);
   });
 
+  it("rejects saving or testing a printer when the computer or device is offline", async () => {
+    const created = await createPrintAgent("QA Guard");
+    agentIds.push(created.agent.id);
+    await recordPrinters(created.agent.id, [{ name: "POS-80", online: true }]);
+    const printer = await prisma.printDevice.findFirstOrThrow({ where: { agentId: created.agent.id, windowsName: "POS-80" } });
+    await updatePrintSettings({ defaultPrinterId: printer.id });
+
+    await recordPrinters(created.agent.id, [{ name: "POS-80", online: false }]);
+    await expect(queueTestPage(printer.id)).rejects.toMatchObject({ code: "PRINTER_OFFLINE" });
+
+    await prisma.printAgent.update({ where: { id: created.agent.id }, data: { lastSeenAt: new Date(Date.now() - 60 * 60_000) } });
+    await expect(updatePrintSettings({ defaultPrinterId: printer.id })).rejects.toMatchObject({ code: "PRINTER_OFFLINE" });
+    await expect(queueTestPage(printer.id)).rejects.toMatchObject({ code: "PRINTER_OFFLINE" });
+
+    await updatePrintSettings({ defaultPrinterId: null });
+  });
+
   it("keeps jobs pending while the saved printer is offline and prints after reconnection", async () => {
     const created = await createPrintAgent("QA Offline");
     agentIds.push(created.agent.id);

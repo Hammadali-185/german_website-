@@ -309,6 +309,20 @@ export async function updatePrintSettings(input: {
   if (input.defaultPrinterId) {
     const printer = await prisma.printDevice.findUnique({ where: { id: input.defaultPrinterId }, include: { agent: true } });
     if (!printer || printer.agent.revokedAt) throw new HttpError(400, "Dieser Drucker ist nicht registriert.", "PRINTER");
+    if (!isPhysicalPrinter(printer.windowsName)) {
+      throw new HttpError(400, "Bitte einen echten Thermodrucker wählen (kein virtueller Windows-Drucker).", "PRINTER");
+    }
+    const agentFresh =
+      !printer.agent.revokedAt &&
+      printer.agent.lastSeenAt &&
+      Date.now() - printer.agent.lastSeenAt.getTime() <= STALE_MS;
+    if (!agentFresh) {
+      throw new HttpError(
+        400,
+        "Der Computer mit diesem Drucker ist offline. Starten Sie die App „Pizza Blitz Drucker“ und speichern Sie erneut.",
+        "PRINTER_OFFLINE",
+      );
+    }
   }
   return prisma.printSettings.upsert({
     where: { id: "default" },
@@ -681,6 +695,27 @@ export async function queueTestPage(printerId: string) {
   await ensurePrintStorage();
   const printer = await prisma.printDevice.findUnique({ where: { id: printerId }, include: { agent: true } });
   if (!printer || printer.agent.revokedAt) throw new HttpError(400, "Dieser Drucker ist nicht registriert.", "PRINTER");
+  if (!isPhysicalPrinter(printer.windowsName)) {
+    throw new HttpError(400, "Bitte einen echten Thermodrucker für den Test wählen.", "PRINTER");
+  }
+  const agentFresh =
+    !printer.agent.revokedAt &&
+    printer.agent.lastSeenAt &&
+    Date.now() - printer.agent.lastSeenAt.getTime() <= STALE_MS;
+  if (!agentFresh) {
+    throw new HttpError(
+      400,
+      "Der Computer ist offline. Starten Sie die App „Pizza Blitz Drucker“, dann erneut „Testdruck“.",
+      "PRINTER_OFFLINE",
+    );
+  }
+  if (!printer.online) {
+    throw new HttpError(
+      400,
+      `Windows meldet „${printer.windowsName}“ als offline. Prüfen Sie Kabel/Strom und klicken Sie in der App auf „Drucker aktualisieren“.`,
+      "PRINTER_OFFLINE",
+    );
+  }
   const settings = await settingsRow();
   const job = await createJob({
     invoiceId: null,

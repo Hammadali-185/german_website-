@@ -60,6 +60,8 @@ type Overview = {
   pendingPairings?: PendingPairing[];
 };
 
+type BusyAction = "" | "load" | "pair" | "savePrinter" | "test" | "model" | "paper" | "auto" | "disconnect" | "retry";
+
 function paperLabel(paper: string | null | undefined) {
   if (paper === "ROLL_58") return "58 mm Bon";
   if (paper === "A4") return "A4";
@@ -74,6 +76,28 @@ function stateLabel(agent: Agent) {
   return "Offline";
 }
 
+function messageFromError(caught: unknown, fallback: string) {
+  if (!(caught instanceof Error) || !caught.message.trim()) return fallback;
+  const text = caught.message.trim();
+  if (/failed to fetch|networkerror|load failed|fetch failed/i.test(text)) {
+    return "Keine Verbindung zum Server. Prüfen Sie Internet und laden Sie die Seite neu.";
+  }
+  if (/aborted|timeout/i.test(text)) {
+    return "Die Anfrage hat zu lange gedauert. Bitte erneut versuchen.";
+  }
+  return text;
+}
+
+function normalizePairingCode(raw: string) {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+}
+
+function formatPairingInput(raw: string) {
+  const compact = normalizePairingCode(raw);
+  if (compact.length <= 4) return compact;
+  return `${compact.slice(0, 4)}-${compact.slice(4)}`;
+}
+
 export function PrinterDesk() {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState("");
@@ -82,17 +106,41 @@ export function PrinterDesk() {
   const [selectedPrinterId, setSelectedPrinterId] = useState("");
   const [selectedAgentId, setSelectedAgentId] = useState("");
   const [paperWidth, setPaperWidth] = useState<"ROLL_80" | "ROLL_58">("ROLL_80");
+  const [printerModel, setPrinterModel] = useState("VRETTI_V330M");
   const [tick, setTick] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<BusyAction>("");
+  const [retryJobId, setRetryJobId] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  function showError(message: string) {
+    setNotice("");
+    setError(message);
+  }
+
+  function showNotice(message: string) {
+    setError("");
+    setNotice(message);
+  }
+
+  function clearBanners() {
+    setError("");
+    setNotice("");
+  }
 
   useEffect(() => {
     let cancelled = false;
+    setBusy((current) => (current && current !== "load" ? current : "load"));
     api<Overview>("/api/admin/printing")
       .then((next) => {
         if (cancelled) return;
         setData(next);
+        setLoadFailed((wasFailed) => {
+          if (wasFailed) setError("");
+          return false;
+        });
         const nextPaper = next.paper === "ROLL_58" || next.settings?.paper === "ROLL_58" ? "ROLL_58" : "ROLL_80";
         setPaperWidth(nextPaper);
+        setPrinterModel(next.printerModel || "VRETTI_V330M");
         const active = next.agents.find((agent) => agent.connected) ?? next.agents.find((agent) => !agent.revokedAt);
         const live = next.agents.filter((agent) => !agent.revokedAt);
         if (active) {
@@ -107,10 +155,18 @@ export function PrinterDesk() {
           setSelectedPrinterId((current) =>
             current && live.some((agent) => agent.printers.some((printer) => printer.id === current)) ? current : preferred || "",
           );
+        } else {
+          setSelectedAgentId("");
+          setSelectedPrinterId("");
         }
       })
       .catch((caught) => {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : "Druckerstatus konnte nicht geladen werden.");
+        if (cancelled) return;
+        setLoadFailed(true);
+        showError(messageFromError(caught, "Druckerstatus konnte nicht geladen werden."));
+      })
+      .finally(() => {
+        if (!cancelled) setBusy((current) => (current === "load" ? "" : current));
       });
     return () => {
       cancelled = true;
@@ -129,121 +185,221 @@ export function PrinterDesk() {
   );
   const savedId = data?.settings.defaultPrinterId ?? null;
   const savedPrinter = agents.flatMap((agent) => agent.printers).find((printer) => printer.id === savedId) ?? null;
+  const selectedPrinter = physicalPrinters.find((printer) => printer.id === selectedPrinterId) ?? null;
+  const locked = Boolean(busy);
 
   async function approvePairing() {
-    setBusy(true);
-    setError("");
+    const formatted = formatPairingInput(pairingCode);
+    const compact = normalizePairingCode(pairingCode);
+    if (compact.length < 8) {
+      showError("Bitte den vollständigen Code aus der App eingeben (z. B. ABCD-EFGH).");
+      return;
+    }
+    setBusy("pair");
+    clearBanners();
     try {
       const result = await api<{ computerName: string }>("/api/admin/printing/pairing/approve", {
         method: "POST",
-        body: JSON.stringify({ pairingCode }),
+        body: JSON.stringify({ pairingCode: formatted }),
       });
-      setNotice(`Computer „${result.computerName}“ freigegeben. Die App speichert die Verbindung automatisch.`);
+      showNotice(`Computer „${result.computerName}“ freigegeben. Die App speichert die Verbindung automatisch.`);
       setPairingCode("");
       setTick((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Kopplung fehlgeschlagen.");
+      showError(messageFromError(caught, "Kopplung fehlgeschlagen. Prüfen Sie den Code und die Gültigkeit in der App."));
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
   async function savePrinter() {
-    if (!selectedPrinterId || !physicalPrinters.some((printer) => printer.id === selectedPrinterId)) {
-      setError("Bitte einen Drucker des verbundenen Computers auswählen.");
+    if (!activeAgent) {
+      showError("Kein Computer verbunden. Geben Sie zuerst den Kopplungscode aus der App ein.");
       return;
     }
-    setBusy(true);
-    setError("");
+    if (!activeAgent.connected) {
+      showError(`„${activeAgent.name}“ ist offline. Starten Sie die App „Pizza Blitz Drucker“ auf dem Kassen-PC.`);
+      return;
+    }
+    if (!selectedPrinterId || !selectedPrinter) {
+      showError("Bitte einen Drucker des verbundenen Computers auswählen.");
+      return;
+    }
+    if (!selectedPrinter.online) {
+      showError(
+        `„${selectedPrinter.windowsName}“ ist offline. Prüfen Sie Strom und Kabel, dann in der App „Drucker aktualisieren“.`,
+      );
+      return;
+    }
+    setBusy("savePrinter");
+    clearBanners();
     try {
       await api("/api/admin/printing/settings", {
         method: "PATCH",
         body: JSON.stringify({ defaultPrinterId: selectedPrinterId, autoPrint: true, paper: paperWidth }),
       });
-      setNotice("Thermodrucker gespeichert. Neue Bestellungen drucken den POS-Bon automatisch.");
+      showNotice("Thermodrucker gespeichert. Neue Bestellungen drucken den POS-Bon automatisch.");
       setTick((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Speichern fehlgeschlagen.");
+      showError(messageFromError(caught, "Drucker konnte nicht gespeichert werden."));
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
   async function testPrint() {
     const printerId = selectedPrinterId || savedId;
     if (!printerId) {
-      setError("Bitte zuerst einen Drucker speichern.");
+      showError("Bitte zuerst einen Drucker speichern.");
       return;
     }
-    setBusy(true);
-    setError("");
+    if (activeAgent && !activeAgent.connected) {
+      showError(`„${activeAgent.name}“ ist offline. Starten Sie die App, sonst bleibt der Test in der Warteschlange.`);
+      return;
+    }
+    const target = selectedPrinter ?? savedPrinter;
+    if (target && !target.online) {
+      showError(`„${target.windowsName}“ ist offline. Testdruck erst nach Online-Status in Windows möglich.`);
+      return;
+    }
+    setBusy("test");
+    clearBanners();
     try {
       await api("/api/admin/printing/test", { method: "POST", body: JSON.stringify({ printerId }) });
-      setNotice("Testbon liegt in der Warteschlange. Gesendet bedeutet noch nicht, dass Papier herauskam.");
+      showNotice("Testbon liegt in der Warteschlange. „Gesendet“ bedeutet noch nicht, dass Papier herauskam – prüfen Sie den Drucker.");
       setTick((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Testdruck fehlgeschlagen.");
+      showError(messageFromError(caught, "Testdruck fehlgeschlagen."));
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
   async function savePrinterModel(next: string) {
-    setBusy(true);
-    setError("");
+    const previous = printerModel;
+    if (!next) {
+      showError("Bitte ein Druckermodell wählen.");
+      return;
+    }
+    setPrinterModel(next);
+    setBusy("model");
+    clearBanners();
     try {
       await api("/api/admin/printing/settings", {
         method: "PATCH",
         body: JSON.stringify(next === "VRETTI_V330M" ? { printerModel: next, paper: "ROLL_80" } : { printerModel: next }),
       });
       if (next === "VRETTI_V330M") setPaperWidth("ROLL_80");
-      setNotice("Druckermodell gespeichert.");
+      showNotice("Druckermodell gespeichert.");
       setTick((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Druckermodell konnte nicht gespeichert werden.");
+      setPrinterModel(previous);
+      showError(messageFromError(caught, "Druckermodell konnte nicht gespeichert werden."));
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
   async function savePaperWidth(next: "ROLL_80" | "ROLL_58") {
+    const previous = paperWidth;
     setPaperWidth(next);
-    setBusy(true);
-    setError("");
+    setBusy("paper");
+    clearBanners();
     try {
       await api("/api/admin/printing/settings", {
         method: "PATCH",
         body: JSON.stringify({ paper: next }),
       });
-      setNotice(next === "ROLL_58" ? "Bonbreite 58 mm gespeichert." : "Bonbreite 80 mm gespeichert.");
+      showNotice(next === "ROLL_58" ? "Bonbreite 58 mm gespeichert." : "Bonbreite 80 mm gespeichert.");
       setTick((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Papierbreite konnte nicht gespeichert werden.");
+      setPaperWidth(previous);
+      showError(messageFromError(caught, "Papierbreite konnte nicht gespeichert werden."));
     } finally {
-      setBusy(false);
+      setBusy("");
+    }
+  }
+
+  async function saveAutoPrint(next: boolean) {
+    setBusy("auto");
+    clearBanners();
+    try {
+      await api("/api/admin/printing/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ autoPrint: next }),
+      });
+      showNotice(next ? "Automatischer Druck eingeschaltet." : "Automatischer Druck ausgeschaltet.");
+      setTick((value) => value + 1);
+    } catch (caught) {
+      showError(messageFromError(caught, "Automatischer Druck konnte nicht geändert werden."));
+    } finally {
+      setBusy("");
     }
   }
 
   async function disconnect(agentId: string) {
-    setBusy(true);
-    setError("");
+    const name = agents.find((agent) => agent.id === agentId)?.name ?? "diesen Computer";
+    if (!window.confirm(`„${name}“ wirklich trennen? Die Drucker-App muss danach neu gekoppelt werden.`)) return;
+    setBusy("disconnect");
+    clearBanners();
     try {
       await api(`/api/admin/printing/agents/${agentId}/revoke`, { method: "POST", body: "{}" });
-      setNotice("Computer getrennt. Installieren Sie die App erneut oder koppeln Sie neu.");
+      showNotice("Computer getrennt. Installieren Sie die App erneut oder koppeln Sie neu.");
       setSelectedAgentId("");
       setSelectedPrinterId("");
       setTick((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Trennen fehlgeschlagen.");
+      showError(messageFromError(caught, "Trennen fehlgeschlagen."));
     } finally {
-      setBusy(false);
+      setBusy("");
+    }
+  }
+
+  async function retryJob(jobId: string) {
+    setBusy("retry");
+    setRetryJobId(jobId);
+    clearBanners();
+    try {
+      await api(`/api/admin/printing/jobs/${jobId}/retry`, { method: "POST", body: "{}" });
+      showNotice("Druckauftrag erneut in die Warteschlange gelegt.");
+      setTick((value) => value + 1);
+    } catch (caught) {
+      showError(messageFromError(caught, "Wiederholen fehlgeschlagen."));
+    } finally {
+      setBusy("");
+      setRetryJobId("");
     }
   }
 
   return (
     <div className="grid gap-4">
-      {error ? <p className="rounded-2xl border border-brand/20 bg-white p-4 text-sm text-brand">{error}</p> : null}
-      {notice ? <p className="rounded-2xl border border-forest/10 bg-white p-4 text-sm">{notice}</p> : null}
+      {error ? (
+        <div className="rounded-2xl border border-brand/20 bg-white p-4 text-sm text-brand" role="alert">
+          <p>{error}</p>
+          {loadFailed ? (
+            <button
+              type="button"
+              className="mt-2 underline"
+              disabled={locked}
+              onClick={() => {
+                clearBanners();
+                setTick((value) => value + 1);
+              }}
+            >
+              Erneut laden
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {notice ? (
+        <p className="rounded-2xl border border-forest/10 bg-white p-4 text-sm" role="status">
+          {notice}
+        </p>
+      ) : null}
+
+      {!data && !loadFailed ? (
+        <p className="rounded-2xl border border-forest/10 bg-white p-4 text-sm text-mute">Druckerstatus wird geladen…</p>
+      ) : null}
 
       <section className="rounded-2xl border border-forest/10 bg-white p-5 shadow-[0_12px_40px_rgba(16,36,28,0.06)]">
         <p className="text-[11px] uppercase tracking-[0.16em] text-mute">Druckerverbindung</p>
@@ -259,19 +415,23 @@ export function PrinterDesk() {
             <input
               className="rounded-lg border border-forest/15 px-3 py-2 font-mono tracking-[0.2em]"
               value={pairingCode}
-              onChange={(event) => setPairingCode(event.target.value.toUpperCase())}
+              onChange={(event) => {
+                setPairingCode(formatPairingInput(event.target.value));
+                if (error) setError("");
+              }}
               placeholder="ABCD-EFGH"
-              maxLength={20}
-              disabled={busy}
+              maxLength={9}
+              disabled={locked}
+              aria-invalid={Boolean(error && busy !== "pair" && pairingCode.length > 0 && normalizePairingCode(pairingCode).length < 8)}
             />
           </label>
           <button
             type="button"
             className="self-end rounded-full bg-forest px-5 py-2.5 text-sm text-cream disabled:opacity-60"
-            disabled={busy || pairingCode.trim().length < 6}
+            disabled={locked || normalizePairingCode(pairingCode).length < 8}
             onClick={() => void approvePairing()}
           >
-            Computer freigeben
+            {busy === "pair" ? "Wird freigegeben…" : "Computer freigeben"}
           </button>
         </div>
 
@@ -296,16 +456,21 @@ export function PrinterDesk() {
               <button
                 key={agent.id}
                 type="button"
+                disabled={locked}
                 onClick={() => {
                   setSelectedAgentId(agent.id);
+                  clearBanners();
                   const next =
                     (savedId && agent.printers.some((printer) => printer.id === savedId) && savedId) ||
                     agent.printers.find((printer) => printer.physical !== false && printer.online)?.id ||
                     agent.printers[0]?.id ||
                     "";
                   setSelectedPrinterId(next);
+                  if (!agent.connected) {
+                    showError(`„${agent.name}“ ist offline. Starten Sie die App „Pizza Blitz Drucker“ auf diesem PC.`);
+                  }
                 }}
-                className={`rounded-xl border p-4 text-left ${selectedAgentId === agent.id ? "border-forest bg-paper" : "border-forest/10"}`}
+                className={`rounded-xl border p-4 text-left disabled:opacity-60 ${selectedAgentId === agent.id ? "border-forest bg-paper" : "border-forest/10"}`}
               >
                 <p className="font-medium">{agent.name}</p>
                 <p className="text-sm">{stateLabel(agent)}</p>
@@ -326,9 +491,9 @@ export function PrinterDesk() {
               Druckermodell
               <select
                 className="rounded-lg border border-forest/15 px-3 py-2"
-                value={data?.printerModel ?? "VRETTI_V330M"}
+                value={printerModel}
                 onChange={(event) => void savePrinterModel(event.target.value)}
-                disabled={busy}
+                disabled={locked}
               >
                 {(data?.printerModels ?? [{ id: "VRETTI_V330M", label: "Vretti V330M (80 mm, ESC/POS)", mode: "ESCPOS" }]).map((model) => (
                   <option key={model.id} value={model.id}>
@@ -337,8 +502,9 @@ export function PrinterDesk() {
                 ))}
               </select>
               <span className="text-xs text-mute">
-                ESC/POS-Modelle bekommen den Bon direkt als Druckerbefehle (schnell, mit Umlauten und Abschnitt). „Windows-Treiber“
-                nur für Drucker ohne ESC/POS.
+                {busy === "model"
+                  ? "Modell wird gespeichert…"
+                  : "ESC/POS-Modelle bekommen den Bon direkt als Druckerbefehle (schnell, mit Umlauten und Abschnitt). „Windows-Treiber“ nur für Drucker ohne ESC/POS."}
               </span>
             </label>
 
@@ -349,12 +515,20 @@ export function PrinterDesk() {
                     <p className="font-medium">Der PC ist verbunden, aber Windows hat noch keinen Bondrucker.</p>
                     <ol className="mt-2 list-decimal space-y-1 pl-5 text-mute">
                       <li>Vretti V330M einschalten und per USB-Kabel (oder LAN) mit dem Kassen-PC verbinden.</li>
-                      <li>In der App „Pizza Blitz Drucker“ auf <strong>Per USB einrichten</strong> klicken (bzw. IP eingeben → Per LAN einrichten) und die Windows-Frage mit „Ja“ bestätigen.</li>
-                      <li>In der App <strong>Testdruck (lokal)</strong> drücken. Danach erscheint der Drucker hier innerhalb von ca. 20 Sekunden.</li>
+                      <li>
+                        In der App „Pizza Blitz Drucker“ auf <strong>Per USB einrichten</strong> klicken (bzw. IP eingeben → Per LAN
+                        einrichten) und die Windows-Frage mit „Ja“ bestätigen.
+                      </li>
+                      <li>
+                        In der App <strong>Testdruck (lokal)</strong> drücken. Danach erscheint der Drucker hier innerhalb von ca. 20
+                        Sekunden.
+                      </li>
                     </ol>
                   </>
                 ) : (
-                  <p className="text-mute">Computer offline. Prüfen Sie, ob die App „Pizza Blitz Drucker“ auf dem Kassen-PC läuft und Internet hat.</p>
+                  <p className="text-mute">
+                    Computer offline. Prüfen Sie, ob die App „Pizza Blitz Drucker“ auf dem Kassen-PC läuft und Internet hat.
+                  </p>
                 )}
               </div>
             ) : (
@@ -363,8 +537,11 @@ export function PrinterDesk() {
                 <select
                   className="rounded-lg border border-forest/15 px-3 py-2"
                   value={selectedPrinterId}
-                  onChange={(event) => setSelectedPrinterId(event.target.value)}
-                  disabled={busy}
+                  onChange={(event) => {
+                    setSelectedPrinterId(event.target.value);
+                    if (error) setError("");
+                  }}
+                  disabled={locked}
                 >
                   <option value="">Bitte wählen</option>
                   {physicalPrinters.map((printer) => (
@@ -384,11 +561,12 @@ export function PrinterDesk() {
                 className="rounded-lg border border-forest/15 px-3 py-2"
                 value={paperWidth}
                 onChange={(event) => void savePaperWidth(event.target.value as "ROLL_80" | "ROLL_58")}
-                disabled={busy}
+                disabled={locked}
               >
                 <option value="ROLL_80">80 mm (Standard)</option>
                 <option value="ROLL_58">58 mm (nur wenn der Drucker das verlangt)</option>
               </select>
+              {busy === "paper" ? <span className="text-xs text-mute">Bonbreite wird gespeichert…</span> : null}
             </label>
 
             {savedPrinter ? (
@@ -404,26 +582,26 @@ export function PrinterDesk() {
               <button
                 type="button"
                 className="rounded-full bg-forest px-4 py-2 text-sm text-cream disabled:opacity-60"
-                disabled={busy || !selectedPrinterId}
+                disabled={locked || !selectedPrinterId}
                 onClick={() => void savePrinter()}
               >
-                Drucker speichern
+                {busy === "savePrinter" ? "Wird gespeichert…" : "Drucker speichern"}
               </button>
               <button
                 type="button"
                 className="rounded-full border border-forest/20 px-4 py-2 text-sm disabled:opacity-60"
-                disabled={busy || !(selectedPrinterId || savedId)}
+                disabled={locked || !(selectedPrinterId || savedId)}
                 onClick={() => void testPrint()}
               >
-                Testdruck
+                {busy === "test" ? "Testdruck…" : "Testdruck"}
               </button>
               <button
                 type="button"
                 className="rounded-full border border-brand/30 px-4 py-2 text-sm text-brand disabled:opacity-60"
-                disabled={busy || Boolean(activeAgent.revokedAt)}
+                disabled={locked || Boolean(activeAgent.revokedAt)}
                 onClick={() => void disconnect(activeAgent.id)}
               >
-                Computer trennen
+                {busy === "disconnect" ? "Wird getrennt…" : "Computer trennen"}
               </button>
             </div>
 
@@ -431,22 +609,12 @@ export function PrinterDesk() {
               <input
                 type="checkbox"
                 checked={Boolean(data?.autoPrint)}
-                disabled={busy}
-                onChange={(event) => {
-                  setBusy(true);
-                  api("/api/admin/printing/settings", {
-                    method: "PATCH",
-                    body: JSON.stringify({ autoPrint: event.target.checked }),
-                  })
-                    .then(() => {
-                      setNotice(event.target.checked ? "Automatischer Druck eingeschaltet." : "Automatischer Druck ausgeschaltet.");
-                      setTick((value) => value + 1);
-                    })
-                    .catch((caught) => setError(caught instanceof Error ? caught.message : "Speichern fehlgeschlagen."))
-                    .finally(() => setBusy(false));
-                }}
+                disabled={locked}
+                onChange={(event) => void saveAutoPrint(event.target.checked)}
               />
-              Nach dem Speichern einer Bestellung den POS-Bon automatisch drucken
+              {busy === "auto"
+                ? "Automatischer Druck wird geändert…"
+                : "Nach dem Speichern einer Bestellung den POS-Bon automatisch drucken"}
             </label>
           </div>
         ) : null}
@@ -493,19 +661,16 @@ export function PrinterDesk() {
                 <td>
                   {job.attempts}/{job.maxAttempts}
                 </td>
-                <td className="max-w-[220px]">{job.lastError}</td>
+                <td className="max-w-[220px] text-brand">{job.lastError}</td>
                 <td className="pr-3 text-right">
                   {job.status === "FAILED" || job.status === "SUBMITTED" ? (
                     <button
-                      className="underline"
+                      className="underline disabled:opacity-60"
                       type="button"
-                      onClick={() =>
-                        api(`/api/admin/printing/jobs/${job.id}/retry`, { method: "POST", body: "{}" })
-                          .then(() => setTick((value) => value + 1))
-                          .catch((caught) => setError(caught instanceof Error ? caught.message : "Wiederholen fehlgeschlagen."))
-                      }
+                      disabled={locked}
+                      onClick={() => void retryJob(job.id)}
                     >
-                      Erneut versuchen
+                      {busy === "retry" && retryJobId === job.id ? "Wird gestartet…" : "Erneut versuchen"}
                     </button>
                   ) : null}
                 </td>

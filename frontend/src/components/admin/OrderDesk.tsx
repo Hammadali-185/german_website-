@@ -326,7 +326,13 @@ function OrderPrintActions({ orderId }: { orderId: string }) {
         error: false,
       });
     } catch (caught) {
-      setMessage({ text: caught instanceof Error ? caught.message : "Bon konnte nicht gedruckt werden.", error: true });
+      const text =
+        caught instanceof Error && /failed to fetch|networkerror|load failed/i.test(caught.message)
+          ? "Keine Verbindung zum Server. Bon wurde nicht gesendet."
+          : caught instanceof Error
+            ? caught.message
+            : "Bon konnte nicht gedruckt werden.";
+      setMessage({ text, error: true });
     } finally {
       setBusy("");
     }
@@ -344,7 +350,13 @@ function OrderPrintActions({ orderId }: { orderId: string }) {
       else window.location.href = url;
     } catch (caught) {
       tab?.close();
-      setMessage({ text: caught instanceof Error ? caught.message : "Rechnung konnte nicht geöffnet werden.", error: true });
+      const text =
+        caught instanceof Error && /failed to fetch|networkerror|load failed/i.test(caught.message)
+          ? "Keine Verbindung zum Server. Rechnung konnte nicht geöffnet werden."
+          : caught instanceof Error
+            ? caught.message
+            : "Rechnung konnte nicht geöffnet werden.";
+      setMessage({ text, error: true });
     } finally {
       setBusy("");
     }
