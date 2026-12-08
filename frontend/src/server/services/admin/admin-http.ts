@@ -30,6 +30,7 @@ import {
   printOrder,
   reprintInvoice,
   retryPrintJob,
+  revokeOfflinePrintAgents,
   revokePrintAgent,
   rotatePrintAgent,
   updatePrintSettings,
@@ -601,6 +602,9 @@ export async function handleAdminRequest(input: {
     }
     if (method === "POST" && path.length === 4 && path[1] === "agents" && path[3] === "revoke") {
       return { body: await revokePrintAgent(path[2]!) };
+    }
+    if (method === "POST" && join === "printing/agents/revoke-offline") {
+      return { body: await revokeOfflinePrintAgents() };
     }
     if (method === "POST" && join === "printing/test") {
       const parsed = z.object({ printerId: z.string().min(1) }).parse(body);

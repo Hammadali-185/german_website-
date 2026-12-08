@@ -367,6 +367,19 @@ export async function revokePrintAgent(id: string) {
   return { revoked: true };
 }
 
+/** Remove every offline / never-seen pairing so Admin only keeps live computers. */
+export async function revokeOfflinePrintAgents() {
+  await ensurePrintStorage();
+  const now = Date.now();
+  const agents = await prisma.printAgent.findMany({ where: { revokedAt: null }, select: { id: true, lastSeenAt: true } });
+  const staleIds = agents
+    .filter((agent) => !agent.lastSeenAt || now - agent.lastSeenAt.getTime() > STALE_MS)
+    .map((agent) => agent.id);
+  if (!staleIds.length) return { revoked: 0 };
+  await prisma.printAgent.updateMany({ where: { id: { in: staleIds } }, data: { revokedAt: new Date() } });
+  return { revoked: staleIds.length };
+}
+
 export async function authenticatePrintAgent(token: string) {
   await ensurePrintStorage();
   if (!token.startsWith("pbpa_") || token.length < 20) throw new HttpError(401, "Ungültiger Druck-Agent.", "PRINT_AGENT");
@@ -416,7 +429,14 @@ async function resolveConnectedPrinter(agentId: string, preferredName?: string) 
 export async function recordPrinters(agentId: string, printers: Array<{ name: string; online: boolean; preferred?: boolean }>) {
   await ensurePrintStorage();
   const now = new Date();
-  await prisma.printAgent.update({ where: { id: agentId }, data: { lastSeenAt: now } });
+  const agent = await prisma.printAgent.update({ where: { id: agentId }, data: { lastSeenAt: now } });
+  // Same Windows PC name = same machine. Drop older pairings so Admin is not filled with offline clones.
+  if (agent.name.trim()) {
+    await prisma.printAgent.updateMany({
+      where: { id: { not: agentId }, name: agent.name, revokedAt: null },
+      data: { revokedAt: now },
+    });
+  }
   const names = new Set<string>();
   for (const printer of printers) {
     const windowsName = printer.name.trim().slice(0, 200);

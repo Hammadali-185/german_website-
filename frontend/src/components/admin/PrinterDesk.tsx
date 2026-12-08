@@ -129,7 +129,9 @@ export function PrinterDesk() {
 
   useEffect(() => {
     let cancelled = false;
-    setBusy((current) => (current && current !== "load" ? current : "load"));
+    // Never lock buttons on background refresh — that made PC clicks feel dead.
+    const initialLoad = !data;
+    if (initialLoad) setBusy((current) => current || "load");
     api<Overview>("/api/admin/printing")
       .then((next) => {
         if (cancelled) return;
@@ -141,20 +143,22 @@ export function PrinterDesk() {
         const nextPaper = next.paper === "ROLL_58" || next.settings?.paper === "ROLL_58" ? "ROLL_58" : "ROLL_80";
         setPaperWidth(nextPaper);
         setPrinterModel(next.printerModel || "VRETTI_V330M");
-        const active = next.agents.find((agent) => agent.connected) ?? next.agents.find((agent) => !agent.revokedAt);
-        const live = next.agents.filter((agent) => !agent.revokedAt);
+        const live = next.agents.filter((agent) => !agent.revokedAt && agent.connected);
+        const withPos = live.find((agent) =>
+          agent.printers.some((printer) => printer.physical !== false && /POS-80|Vretti|V330/i.test(printer.windowsName) && printer.online),
+        );
+        const active = withPos ?? live.find((agent) => agent.connectionState === "online") ?? live[0];
         if (active) {
-          setSelectedAgentId((current) => (current && live.some((agent) => agent.id === current) ? current : active.id));
+          setSelectedAgentId(active.id);
           const preferred =
             next.settings.defaultPrinterId &&
             active.printers.some((printer) => printer.id === next.settings.defaultPrinterId)
               ? next.settings.defaultPrinterId
-              : active.printers.find((printer) => printer.physical !== false && printer.online)?.id ||
-                active.printers[0]?.id ||
+              : active.printers.find((printer) => printer.physical !== false && /POS-80|Vretti|V330/i.test(printer.windowsName) && printer.online)?.id ||
+                active.printers.find((printer) => printer.physical !== false && printer.online)?.id ||
+                active.printers.find((printer) => printer.physical !== false)?.id ||
                 "";
-          setSelectedPrinterId((current) =>
-            current && live.some((agent) => agent.printers.some((printer) => printer.id === current)) ? current : preferred || "",
-          );
+          setSelectedPrinterId(preferred || "");
         } else {
           setSelectedAgentId("");
           setSelectedPrinterId("");
@@ -171,22 +175,50 @@ export function PrinterDesk() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick drives refresh; data only gates initial busy
   }, [tick]);
 
   useEffect(() => startPolling({ intervalMs: 10000, hiddenIntervalMs: 20000, onTick: async () => setTick((value) => value + 1) }), []);
 
-  // Disconnected (revoked) computers are history only; listing them invites saving a printer nobody collects from.
-  const agents = (data?.agents ?? []).filter((agent) => !agent.revokedAt);
+  // Owner only needs the PC that is online now. Offline / old pairings stay hidden.
+  const liveAgents = (data?.agents ?? []).filter((agent) => !agent.revokedAt && agent.connected);
   const activeAgent =
-    agents.find((agent) => agent.id === selectedAgentId) ?? agents.find((agent) => agent.connected) ?? agents[0] ?? null;
-  const physicalPrinters = useMemo(
-    () => (activeAgent?.printers ?? []).filter((printer) => printer.physical !== false),
-    [activeAgent],
-  );
+    liveAgents.find((agent) => agent.id === selectedAgentId) ??
+    liveAgents.find((agent) => agent.connectionState === "online") ??
+    liveAgents[0] ??
+    null;
+  const physicalPrinters = useMemo(() => {
+    const all = (activeAgent?.printers ?? []).filter((printer) => printer.physical !== false);
+    const thermal = all.filter((printer) => /POS|Vretti|V330|thermal|receipt|bon|generic\s*\/?\s*text/i.test(printer.windowsName));
+    // Prefer the kitchen POS queue; hide office printers (Brother, AnyDesk, …) when a POS printer exists.
+    return (thermal.length ? thermal : all).slice().sort((a, b) => {
+      const score = (name: string) => (/POS-80/i.test(name) ? 0 : /Vretti|V330/i.test(name) ? 1 : 2);
+      return score(a.windowsName) - score(b.windowsName) || a.windowsName.localeCompare(b.windowsName);
+    });
+  }, [activeAgent]);
   const savedId = data?.settings.defaultPrinterId ?? null;
-  const savedPrinter = agents.flatMap((agent) => agent.printers).find((printer) => printer.id === savedId) ?? null;
+  const savedPrinter =
+    liveAgents.flatMap((agent) => agent.printers).find((printer) => printer.id === savedId) ?? null;
   const selectedPrinter = physicalPrinters.find((printer) => printer.id === selectedPrinterId) ?? null;
-  const locked = Boolean(busy);
+  // "load" must not disable controls (polling used to freeze every click).
+  const locked = Boolean(busy) && busy !== "load";
+
+  function printerNames(agent: Agent) {
+    const names = agent.printers
+      .filter((printer) => printer.physical !== false)
+      .map((printer) => printer.windowsName + (printer.online ? "" : " (offline)"));
+    return names.length ? names.join(", ") : "Noch kein Bondrucker gemeldet";
+  }
+
+  function preferPrinterId(agent: Agent) {
+    return (
+      (savedId && agent.printers.some((printer) => printer.id === savedId) && savedId) ||
+      agent.printers.find((printer) => printer.physical !== false && /POS-80|Vretti|V330/i.test(printer.windowsName) && printer.online)?.id ||
+      agent.printers.find((printer) => printer.physical !== false && printer.online)?.id ||
+      agent.printers.find((printer) => printer.physical !== false)?.id ||
+      ""
+    );
+  }
 
   async function approvePairing() {
     const formatted = formatPairingInput(pairingCode);
@@ -338,7 +370,7 @@ export function PrinterDesk() {
   }
 
   async function disconnect(agentId: string) {
-    const name = agents.find((agent) => agent.id === agentId)?.name ?? "diesen Computer";
+    const name = liveAgents.find((agent) => agent.id === agentId)?.name ?? "diesen Computer";
     if (!window.confirm(`„${name}“ wirklich trennen? Die Drucker-App muss danach neu gekoppelt werden.`)) return;
     setBusy("disconnect");
     clearBanners();
@@ -353,6 +385,22 @@ export function PrinterDesk() {
     } finally {
       setBusy("");
     }
+  }
+
+  function selectAgent(agent: Agent) {
+    setSelectedAgentId(agent.id);
+    clearBanners();
+    setSelectedPrinterId(preferPrinterId(agent));
+    if (agent.connectionState === "online_no_printer") {
+      showError(
+        `„${agent.name}“ ist online, meldet aber noch keinen Bondrucker. In der App „Erneut suchen“, dann hier die Seite neu laden.`,
+      );
+      return;
+    }
+    showNotice(`Computer „${agent.name}“ ausgewählt. Unten POS-80 wählen und „Drucker speichern“ tippen.`);
+    window.requestAnimationFrame(() => {
+      document.getElementById("printer-save-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   }
 
   async function retryJob(jobId: string) {
@@ -447,44 +495,51 @@ export function PrinterDesk() {
       </section>
 
       <section className="rounded-2xl border border-forest/10 bg-white p-5">
-        <h2 className="font-medium">Verbundene Computer</h2>
-        {!agents.length ? (
-          <p className="mt-3 text-sm text-mute">Noch kein Computer gekoppelt. Installieren Sie die App und geben Sie den Code oben ein.</p>
-        ) : (
+        <h2 className="font-medium">Verbundener Computer</h2>
+        <p className="mt-1 text-sm text-mute">Nur online PCs. POS-80 wählen und speichern — kein Klick auf den PC-Namen nötig.</p>
+
+        {!liveAgents.length ? (
+          <p className="mt-3 rounded-xl border border-brand/20 bg-paper p-3 text-sm">
+            Kein Computer online. App „Pizza Blitz Drucker“ auf dem Kassen-PC starten und ca. 20 Sekunden warten, dann diese Seite
+            neu laden.
+          </p>
+        ) : liveAgents.length > 1 ? (
           <div className="mt-4 grid gap-3">
-            {agents.map((agent) => (
+            {liveAgents.map((agent) => (
               <button
                 key={agent.id}
                 type="button"
-                disabled={locked}
-                onClick={() => {
-                  setSelectedAgentId(agent.id);
-                  clearBanners();
-                  const next =
-                    (savedId && agent.printers.some((printer) => printer.id === savedId) && savedId) ||
-                    agent.printers.find((printer) => printer.physical !== false && printer.online)?.id ||
-                    agent.printers[0]?.id ||
-                    "";
-                  setSelectedPrinterId(next);
-                  if (!agent.connected) {
-                    showError(`„${agent.name}“ ist offline. Starten Sie die App „Pizza Blitz Drucker“ auf diesem PC.`);
-                  }
-                }}
-                className={`rounded-xl border p-4 text-left disabled:opacity-60 ${selectedAgentId === agent.id ? "border-forest bg-paper" : "border-forest/10"}`}
+                onClick={() => selectAgent(agent)}
+                className={`rounded-xl border p-4 text-left ${
+                  activeAgent?.id === agent.id ? "border-forest bg-paper" : "border-forest/10"
+                }`}
               >
                 <p className="font-medium">{agent.name}</p>
                 <p className="text-sm">{stateLabel(agent)}</p>
+                <p className="mt-1 text-sm">
+                  Drucker: <strong>{printerNames(agent)}</strong>
+                </p>
                 <p className="text-xs text-mute">Zuletzt gesehen: {formatGermanDate(agent.lastSeenAt)}</p>
               </button>
             ))}
           </div>
-        )}
+        ) : activeAgent ? (
+          <div className="mt-4 rounded-xl border border-forest bg-paper p-4">
+            <p className="font-medium">{activeAgent.name}</p>
+            <p className="text-sm">{stateLabel(activeAgent)}</p>
+            <p className="mt-1 text-sm">
+              Drucker: <strong>{printerNames(activeAgent)}</strong>
+            </p>
+          </div>
+        ) : null}
 
         {activeAgent ? (
-          <div className="mt-5 grid gap-4 border-t border-forest/10 pt-5">
-            <p className="text-sm">
-              Computer: <strong>{activeAgent.name}</strong>
-              <span className="text-mute"> · {stateLabel(activeAgent)}</span>
+          <div id="printer-save-panel" className="mt-5 grid gap-4 border-t border-forest/10 pt-5">
+            <p className="text-sm font-medium">
+              Schritt: Thermodrucker wählen → „Drucker speichern“
+            </p>
+            <p className="text-sm text-mute">
+              PC: <strong>{activeAgent.name}</strong> · {stateLabel(activeAgent)}
             </p>
 
             <label className="grid gap-1 text-sm">

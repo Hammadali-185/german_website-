@@ -327,6 +327,17 @@ describe("automatic thermal receipt print queue", () => {
     expect(await prisma.invoice.count({ where: { orderId: order.id } })).toBe(1);
   });
 
+  it("heartbeat replaces older pairings with the same computer name", async () => {
+    const first = await createPrintAgent("DESKTOP-QA");
+    agentIds.push(first.agent.id);
+    await recordPrinters(first.agent.id, [{ name: "POS-80", online: true }]);
+    const second = await createPrintAgent("DESKTOP-QA");
+    agentIds.push(second.agent.id);
+    await recordPrinters(second.agent.id, [{ name: "POS-80", online: true }]);
+    expect((await prisma.printAgent.findUniqueOrThrow({ where: { id: first.agent.id } })).revokedAt).not.toBeNull();
+    expect((await prisma.printAgent.findUniqueOrThrow({ where: { id: second.agent.id } })).revokedAt).toBeNull();
+  });
+
   it("rejects saving or testing a printer when the computer or device is offline", async () => {
     const created = await createPrintAgent("QA Guard");
     agentIds.push(created.agent.id);
