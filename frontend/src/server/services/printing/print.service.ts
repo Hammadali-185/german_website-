@@ -657,6 +657,16 @@ export async function reprintReceipt(invoiceId: string) {
   return presentJob(await prisma.printJob.findUniqueOrThrow({ where: { id: job.id }, include: jobInclude }));
 }
 
+/**
+ * Print from the order screen. Uses the order's existing invoice snapshot, or issues it once if missing.
+ * "receipt" queues a thermal POS receipt for the shop PC; "invoice" only returns the invoice id for the A4 browser print.
+ */
+export async function printOrder(orderId: string, target: "receipt" | "invoice") {
+  const invoice = await issueInvoiceForOrder(orderId, { allowPending: true });
+  if (target === "invoice") return { invoiceId: invoice.id, job: null };
+  return { invoiceId: invoice.id, job: await reprintReceipt(invoice.id) };
+}
+
 export async function queueTestPage(printerId: string) {
   await ensurePrintStorage();
   const printer = await prisma.printDevice.findUnique({ where: { id: printerId }, include: { agent: true } });

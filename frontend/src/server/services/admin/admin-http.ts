@@ -27,6 +27,7 @@ import {
   latestPrintByInvoice,
   printingOverview,
   queueTestPage,
+  printOrder,
   reprintInvoice,
   retryPrintJob,
   revokePrintAgent,
@@ -275,6 +276,10 @@ export async function handleAdminRequest(input: {
   if (method === "PATCH" && path[0] === "orders" && path.length === 2) {
     const parsed = statusSchema.parse(body);
     return { body: withPaypalPresentation(await updateOrderStatus(path[1], parsed.status)) };
+  }
+  if (method === "POST" && path[0] === "orders" && path[2] === "print" && path.length === 3) {
+    const parsed = z.object({ target: z.enum(["receipt", "invoice"]) }).parse(body);
+    return { status: 201, body: await printOrder(path[1]!, parsed.target) };
   }
   if (method === "POST" && path[0] === "orders" && path[2] === "payment") {
     z.object({ collected: z.literal(true) }).parse(body);

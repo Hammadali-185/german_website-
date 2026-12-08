@@ -12,6 +12,7 @@ const {
   createPrintAgent,
   invoiceForPrintClaim,
   jobDocument,
+  printOrder,
   processCheckoutPrint,
   queueConfirmedPrint,
   receiptForClaim,
@@ -311,6 +312,19 @@ describe("automatic thermal receipt print queue", () => {
     const narrowJob = await prisma.printJob.findFirstOrThrow({ where: { orderId: narrow.id, dedupeKey: "AUTO" } });
     expect(narrowJob.paper).toBe("ROLL_58");
     await updatePrintSettings({ paper: "ROLL_80" });
+  });
+
+  it("prints from the order screen using one invoice snapshot", async () => {
+    const order = await makeOrder("manual order print", "PENDING");
+    const invoiceOnly = await printOrder(order.id, "invoice");
+    expect(invoiceOnly.job).toBeNull();
+    const receipt = await printOrder(order.id, "receipt");
+    expect(receipt.invoiceId).toBe(invoiceOnly.invoiceId);
+    expect(receipt.job?.paper).toBe("ROLL_80");
+    expect(receipt.job?.dedupeKey).toMatch(/^REPRINT:/);
+    const again = await printOrder(order.id, "receipt");
+    expect(again.job?.id).not.toBe(receipt.job?.id);
+    expect(await prisma.invoice.count({ where: { orderId: order.id } })).toBe(1);
   });
 
   it("keeps jobs pending while the saved printer is offline and prints after reconnection", async () => {

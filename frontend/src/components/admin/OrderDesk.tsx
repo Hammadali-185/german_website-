@@ -306,6 +306,79 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
   );
 }
 
+type PrintResult = { invoiceId: string; job: { statusLabel: string; printerConnected: boolean } | null };
+
+function OrderPrintActions({ orderId }: { orderId: string }) {
+  const [busy, setBusy] = useState<"" | "receipt" | "invoice">("");
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+
+  useEffect(() => setMessage(null), [orderId]);
+
+  async function printReceipt() {
+    setBusy("receipt");
+    setMessage(null);
+    try {
+      const result = await api<PrintResult>(`/api/admin/orders/${orderId}/print`, { method: "POST", body: JSON.stringify({ target: "receipt" }) });
+      setMessage({
+        text: result.job?.printerConnected
+          ? "Bon an den Drucker im Laden geschickt."
+          : "Bon liegt in der Warteschlange. Er druckt, sobald die Drucker-App im Laden verbunden ist (Admin → Drucker).",
+        error: false,
+      });
+    } catch (caught) {
+      setMessage({ text: caught instanceof Error ? caught.message : "Bon konnte nicht gedruckt werden.", error: true });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function printInvoice() {
+    // Open the tab inside the click so the browser does not block it as a popup.
+    const tab = window.open("about:blank", "_blank");
+    setBusy("invoice");
+    setMessage(null);
+    try {
+      const result = await api<PrintResult>(`/api/admin/orders/${orderId}/print`, { method: "POST", body: JSON.stringify({ target: "invoice" }) });
+      const url = `/admin/invoices/${result.invoiceId}/print`;
+      if (tab) tab.location.href = url;
+      else window.location.href = url;
+    } catch (caught) {
+      tab?.close();
+      setMessage({ text: caught instanceof Error ? caught.message : "Rechnung konnte nicht geöffnet werden.", error: true });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-lg border border-neutral-200 p-3">
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={Boolean(busy)}
+          onClick={() => void printReceipt()}
+          className="rounded-lg bg-[#C8102E] px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {busy === "receipt" ? "Wird gesendet…" : "Bon drucken"}
+        </button>
+        <button
+          type="button"
+          disabled={Boolean(busy)}
+          onClick={() => void printInvoice()}
+          className="rounded-lg border border-neutral-300 px-3 py-2 text-sm disabled:opacity-50"
+        >
+          {busy === "invoice" ? "Wird geöffnet…" : "Rechnung drucken (A4)"}
+        </button>
+      </div>
+      {message ? (
+        <p role="status" className={`mt-2 text-xs ${message.error ? "text-[#C8102E]" : "text-neutral-600"}`}>
+          {message.text}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function OrderDetail({
   order,
   error = "",
@@ -329,6 +402,7 @@ function OrderDetail({
       <h2 className="font-display text-2xl">{order.orderCode}</h2>
       <p className="text-sm text-neutral-500">{order.customerFirstName} {order.customerLastName} · {order.customerPhone}</p>
       {order.customerEmail ? <p className="text-sm text-neutral-500">{order.customerEmail}</p> : null}
+      <OrderPrintActions orderId={order.id} />
       <p className="mt-2 text-sm">{order.fulfillment === "DELIVERY" ? "Lieferung" : "Abholung"} · {berlinTime(order.createdAt)}</p>
       <p className="text-sm">{order.street}, {order.postalCode} {order.city} {order.deliveryArea ? `· ${order.deliveryArea.locality}` : ""}{typeof order.distanceKm === "number" ? ` · ${order.distanceKm.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km` : ""}</p>
       <label className="mt-3 block text-sm">Status
