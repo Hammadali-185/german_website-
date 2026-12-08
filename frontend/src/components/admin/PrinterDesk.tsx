@@ -52,7 +52,7 @@ type Overview = {
   paper?: "ROLL_80" | "ROLL_58" | "A4";
   printerModel?: string;
   printerModels?: Array<{ id: string; label: string; mode: string }>;
-  settings: { defaultPrinterId: string | null; paper?: string };
+  settings: { defaultPrinterId: string | null; paper?: string; receiptHeader?: string };
   agents: Agent[];
   jobs: Job[];
   counts: Record<string, number>;
@@ -60,7 +60,7 @@ type Overview = {
   pendingPairings?: PendingPairing[];
 };
 
-type BusyAction = "" | "load" | "pair" | "savePrinter" | "test" | "model" | "paper" | "auto" | "disconnect" | "retry";
+type BusyAction = "" | "load" | "pair" | "savePrinter" | "test" | "model" | "paper" | "auto" | "disconnect" | "retry" | "header";
 
 function paperLabel(paper: string | null | undefined) {
   if (paper === "ROLL_58") return "58 mm Bon";
@@ -110,6 +110,8 @@ export function PrinterDesk() {
   const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState<BusyAction>("");
   const [retryJobId, setRetryJobId] = useState("");
+  // null = not being edited, so the 10 s refresh never overwrites what the owner is typing.
+  const [headerDraft, setHeaderDraft] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
 
   function showError(message: string) {
@@ -347,6 +349,26 @@ export function PrinterDesk() {
     } catch (caught) {
       setPaperWidth(previous);
       showError(messageFromError(caught, "Papierbreite konnte nicht gespeichert werden."));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function saveReceiptHeader() {
+    const value = (headerDraft ?? data?.settings.receiptHeader ?? "").trim();
+    if (value.length > 80) {
+      showError("Die Bon-Kopfzeile darf höchstens 80 Zeichen haben.");
+      return;
+    }
+    setBusy("header");
+    clearBanners();
+    try {
+      await api("/api/admin/printing/settings", { method: "PATCH", body: JSON.stringify({ receiptHeader: value }) });
+      setHeaderDraft(null);
+      showNotice(value ? `Bon-Kopfzeile gespeichert: „${value}“.` : "Bon-Kopfzeile entfernt. Der Bon zeigt wieder den Anzeigenamen aus Rechnungen.");
+      setTick((tickValue) => tickValue + 1);
+    } catch (caught) {
+      showError(messageFromError(caught, "Bon-Kopfzeile konnte nicht gespeichert werden."));
     } finally {
       setBusy("");
     }
@@ -623,6 +645,32 @@ export function PrinterDesk() {
               </select>
               {busy === "paper" ? <span className="text-xs text-mute">Bonbreite wird gespeichert…</span> : null}
             </label>
+
+            <div className="grid gap-1 text-sm">
+              <label htmlFor="receipt-header">Name oben auf dem Bon</label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="receipt-header"
+                  className="min-w-0 flex-1 rounded-lg border border-forest/15 px-3 py-2"
+                  value={headerDraft ?? data?.settings.receiptHeader ?? ""}
+                  onChange={(event) => setHeaderDraft(event.target.value)}
+                  placeholder="z. B. Pizzablitz Östringen Heimservice"
+                  maxLength={80}
+                  disabled={locked}
+                />
+                <button
+                  type="button"
+                  className="rounded-full border border-forest/20 px-4 py-2 text-sm disabled:opacity-60"
+                  disabled={locked || headerDraft === null}
+                  onClick={() => void saveReceiptHeader()}
+                >
+                  {busy === "header" ? "Wird gespeichert…" : "Speichern"}
+                </button>
+              </div>
+              <span className="text-xs text-mute">
+                Nur für den Bon. Leer lassen = Anzeigename aus Rechnungen. A4-Rechnung und Impressum bleiben unverändert.
+              </span>
+            </div>
 
             {savedPrinter ? (
               <p className="text-sm text-mute">

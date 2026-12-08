@@ -350,6 +350,18 @@ describe("automatic thermal receipt print queue", () => {
     const receipt = await receiptForClaim(created.agent.id, job.id, claimed.job!.claimToken);
     expect(receipt.widthChars).toBe(48);
     expect(receipt.lines.every((line) => line.text.length <= 48)).toBe(true);
+
+    const previousHeader = (await prisma.printSettings.findUniqueOrThrow({ where: { id: "default" } })).receiptHeader;
+    try {
+      await updatePrintSettings({ receiptHeader: "Pizzablitz Östringen Heimservice" });
+      const branded = await receiptForClaim(created.agent.id, job.id, claimed.job!.claimToken);
+      const header = branded.lines.filter((line) => line.double && line.align === "center").map((line) => line.text);
+      expect(header).toEqual(["Pizzablitz Östringen", "Heimservice"]);
+      const stored = await prisma.invoice.findUniqueOrThrow({ where: { id: job.invoiceId! } });
+      expect((stored.businessJson as { tradeName?: string }).tradeName).not.toBe("Pizzablitz Östringen Heimservice");
+    } finally {
+      await updatePrintSettings({ receiptHeader: previousHeader });
+    }
     await updatePrintSettings({ defaultPrinterId: null });
   });
 

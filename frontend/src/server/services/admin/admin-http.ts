@@ -585,6 +585,7 @@ export async function handleAdminRequest(input: {
           defaultPrinterId: z.string().nullable().optional(),
           paper: z.enum(["ROLL_80", "ROLL_58"]).optional(),
           printerModel: z.enum(["VRETTI_V330M", "ESCPOS_GENERIC", "WINDOWS_DRIVER"]).optional(),
+          receiptHeader: z.string().trim().max(80).optional(),
         })
         .parse(body);
       return { body: await updatePrintSettings(parsed) };

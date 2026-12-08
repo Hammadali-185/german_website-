@@ -195,14 +195,14 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper): 
 }
 
 /** Test slip: shows the column width and German characters without any order data. */
-export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string | null): ReceiptPayload {
+export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string | null, shopName = "Pizza Blitz"): ReceiptPayload {
   const width = receiptColumns(paper);
   const ruler = "1234567890".repeat(Math.ceil(width / 10)).slice(0, width);
   return {
     widthChars: width,
     cut: true,
     lines: [
-      ...plain("Pizza Blitz", width, { align: "center", bold: true, double: true }),
+      ...plain(shopName, width, { align: "center", bold: true, double: true }),
       ...plain("Testdruck (Bon)", width, { align: "center" }),
       rule(width),
       ...plain(`Papier: ${paper === "ROLL_58" ? "58" : "80"} mm, ${width} Zeichen`, width),

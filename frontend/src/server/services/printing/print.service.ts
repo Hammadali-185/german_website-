@@ -304,6 +304,7 @@ export async function updatePrintSettings(input: {
   defaultPrinterId?: string | null;
   paper?: "ROLL_80" | "ROLL_58";
   printerModel?: PrinterModel;
+  receiptHeader?: string;
 }) {
   await ensurePrintStorage();
   if (input.defaultPrinterId) {
@@ -331,6 +332,7 @@ export async function updatePrintSettings(input: {
       defaultPrinterId: input.defaultPrinterId === undefined ? undefined : input.defaultPrinterId,
       paper: input.paper,
       printerModel: input.printerModel,
+      receiptHeader: input.receiptHeader?.trim(),
     },
     create: {
       id: "default",
@@ -338,6 +340,7 @@ export async function updatePrintSettings(input: {
       defaultPrinterId: input.defaultPrinterId ?? null,
       paper: input.paper ?? "ROLL_80",
       printerModel: input.printerModel ?? "VRETTI_V330M",
+      receiptHeader: input.receiptHeader?.trim() ?? "",
     },
   });
 }
@@ -593,15 +596,23 @@ export async function invoiceForPrintClaim(jobId: string, claimToken: string) {
   return invoiceView(job.invoice);
 }
 
+/** Bon-only shop name. The stored invoice snapshot and the A4 invoice keep the registered trade name. */
+function withReceiptHeader(view: InvoiceView, header: string): InvoiceView {
+  const name = header.trim();
+  return name ? { ...view, businessJson: { ...view.businessJson, tradeName: name } } : view;
+}
+
 export async function printPageForClaim(jobId: string, claimToken: string) {
   await ensurePrintStorage();
   const job = await printableInvoice(jobId, claimToken);
   if (!job) return null;
   const paper = (job.paper === "A4" || job.paper === "ROLL_58" || job.paper === "ROLL_80" ? job.paper : "ROLL_80") as PrintPaperKind;
+  const settings = await settingsRow();
+  const view = job.invoice ? invoiceView(job.invoice) : null;
   return {
     testPage: !job.invoice,
     paper,
-    invoice: job.invoice ? invoiceView(job.invoice) : null,
+    invoice: view && paper !== "A4" ? withReceiptHeader(view, settings.receiptHeader) : view,
   };
 }
 
@@ -619,11 +630,12 @@ export async function receiptForClaim(agentId: string, jobId: string, claimToken
   const job = await printableInvoice(jobId, claimToken);
   if (!job || job.claimedByAgentId !== agentId) throw new HttpError(404, "Druckauftrag nicht gefunden.", "PRINT_JOB");
   const paper = thermalPaper(job.paper);
+  const settings = await settingsRow();
   if (!job.invoice) {
     const printer = job.printerId ? await prisma.printDevice.findUnique({ where: { id: job.printerId } }) : null;
-    return buildThermalTestReceipt(paper, printer?.windowsName ?? null);
+    return buildThermalTestReceipt(paper, printer?.windowsName ?? null, settings.receiptHeader.trim() || undefined);
   }
-  return buildThermalReceipt(invoiceView(job.invoice), paper);
+  return buildThermalReceipt(withReceiptHeader(invoiceView(job.invoice), settings.receiptHeader), paper);
 }
 
 export async function reportJob(

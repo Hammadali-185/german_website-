@@ -1,0 +1,1 @@
+ALTER TABLE "PrintSettings" ADD COLUMN IF NOT EXISTS "receiptHeader" TEXT NOT NULL DEFAULT '';

@@ -92,6 +92,7 @@ const statements = [
   `ALTER TABLE "PrintSettings" ALTER COLUMN "autoPrint" SET DEFAULT true`,
   `ALTER TABLE "PrintSettings" ALTER COLUMN "paper" SET DEFAULT 'ROLL_80'`,
   `ALTER TABLE "PrintSettings" ADD COLUMN IF NOT EXISTS "printerModel" TEXT NOT NULL DEFAULT 'VRETTI_V330M'`,
+  `ALTER TABLE "PrintSettings" ADD COLUMN IF NOT EXISTS "receiptHeader" TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE "PrintJob" ALTER COLUMN "paper" SET DEFAULT 'ROLL_80'`,
   `UPDATE "PrintSettings" SET "paper" = 'ROLL_80' WHERE "paper" = 'A4'`,
   `CREATE TABLE IF NOT EXISTS "PrintPairingSession" (

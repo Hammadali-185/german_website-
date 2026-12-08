@@ -536,6 +536,7 @@ model PrintSettings {
   autoPrint        Boolean    @default(true)
   paper            PrintPaper @default(ROLL_80)
   printerModel     String     @default("VRETTI_V330M")
+  receiptHeader    String     @default("")
   defaultPrinterId String?
   updatedAt        DateTime   @updatedAt
 }
