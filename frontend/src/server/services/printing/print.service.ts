@@ -8,7 +8,14 @@ import type { InvoiceView } from "@/components/admin/InvoiceDocument";
 import { issueInvoiceForOrder } from "@/server/services/invoices/invoice.service";
 import { ensurePrintStorage } from "./print-schema";
 import { isQaOrder } from "@/server/services/orders/qa-order";
-import { buildThermalReceipt, buildThermalTestReceipt, type ReceiptPayload } from "./receipt-lines";
+import {
+  buildThermalReceipt,
+  buildThermalTestReceipt,
+  receiptItemFromInvoiceLine,
+  receiptItemFromOrderItem,
+  type ReceiptItem,
+  type ReceiptPayload,
+} from "./receipt-lines";
 
 const STALE_MS = 45_000;
 const ABANDON_MS = 3 * 60_000;
@@ -550,7 +557,7 @@ export function invoiceView(invoice: {
   businessJson: unknown;
   customerJson: unknown;
   totalsJson: unknown;
-  items: Array<{ id: string; position: number; description: string; quantity: number; unitPriceCents: number; lineTotalCents: number }>;
+  items: Array<{ id: string; position: number; sku?: string; description: string; quantity: number; unitPriceCents: number; lineTotalCents: number }>;
 }): InvoiceView {
   const totals = invoice.totalsJson;
   const totalsRecord = totals && typeof totals === "object" && !Array.isArray(totals) ? (totals as InvoiceView["totalsJson"]) : {
@@ -581,6 +588,7 @@ export function invoiceView(invoice: {
     items: invoice.items.map((item) => ({
       id: item.id,
       position: item.position,
+      sku: item.sku ?? "",
       description: item.description,
       quantity: item.quantity,
       unitPriceCents: item.unitPriceCents,
@@ -606,6 +614,36 @@ export async function invoiceForPrintClaim(jobId: string, claimToken: string) {
   return invoiceView(job.invoice);
 }
 
+/**
+ * Bon rows with the real size and add-ons from the ordered items. The invoice text joins product, size
+ * and add-ons into one string, so it cannot tell "Gross ca.32cm" from an add-on. Each invoice line is
+ * matched to its order item by number, quantity and total; unmatched lines fall back to the text.
+ */
+async function receiptItems(view: InvoiceView): Promise<ReceiptItem[]> {
+  const unused = await prisma.orderItem.findMany({
+    where: { orderId: view.orderId },
+    select: {
+      sku: true,
+      productName: true,
+      variantLabel: true,
+      variantDetail: true,
+      customizationJson: true,
+      discountPercent: true,
+      originalUnitPriceCents: true,
+      quantity: true,
+      lineTotalCents: true,
+    },
+  });
+  return view.items.map((item) => {
+    const index = unused.findIndex(
+      (orderItem) => orderItem.sku === item.sku && orderItem.quantity === item.quantity && orderItem.lineTotalCents === item.lineTotalCents,
+    );
+    if (index === -1) return receiptItemFromInvoiceLine(item);
+    const [orderItem] = unused.splice(index, 1);
+    return receiptItemFromOrderItem(orderItem!, item);
+  });
+}
+
 /** Bon-only shop name. The stored invoice snapshot and the A4 invoice keep the registered trade name. */
 function withReceiptHeader(view: InvoiceView, header: string): InvoiceView {
   const name = header.trim();
@@ -619,10 +657,12 @@ export async function printPageForClaim(jobId: string, claimToken: string) {
   const paper = (job.paper === "A4" || job.paper === "ROLL_58" || job.paper === "ROLL_80" ? job.paper : "ROLL_80") as PrintPaperKind;
   const settings = await settingsRow();
   const view = job.invoice ? invoiceView(job.invoice) : null;
+  const thermal = Boolean(view) && paper !== "A4";
   return {
     testPage: !job.invoice,
     paper,
-    invoice: view && paper !== "A4" ? withReceiptHeader(view, settings.receiptHeader) : view,
+    invoice: view && thermal ? withReceiptHeader(view, settings.receiptHeader) : view,
+    receiptItems: view && thermal ? await receiptItems(view) : undefined,
   };
 }
 
@@ -645,7 +685,8 @@ export async function receiptForClaim(agentId: string, jobId: string, claimToken
     const printer = job.printerId ? await prisma.printDevice.findUnique({ where: { id: job.printerId } }) : null;
     return buildThermalTestReceipt(paper, printer?.windowsName ?? null, settings.receiptHeader.trim() || undefined);
   }
-  return buildThermalReceipt(withReceiptHeader(invoiceView(job.invoice), settings.receiptHeader), paper);
+  const view = invoiceView(job.invoice);
+  return buildThermalReceipt(withReceiptHeader(view, settings.receiptHeader), paper, await receiptItems(view));
 }
 
 export async function reportJob(

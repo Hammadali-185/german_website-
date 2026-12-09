@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { InvoiceView } from "@/components/admin/InvoiceDocument";
-import { buildThermalReceipt, buildThermalTestReceipt, columns, money, toPrinterText, wrapText } from "../receipt-lines";
+import {
+  buildThermalReceipt,
+  buildThermalTestReceipt,
+  columns,
+  money,
+  receiptItemFromOrderItem,
+  toPrinterText,
+  wrapText,
+} from "../receipt-lines";
 
 const invoice: InvoiceView = {
   id: "inv_1",
@@ -61,70 +69,82 @@ describe("thermal receipt lines", () => {
     }
   });
 
-  it("contains order, customer, delivery and payment details from the snapshot", () => {
+  it("lays out order data, notes and address in labelled sections like the shop's order slip", () => {
     const text = buildThermalReceipt(invoice, "ROLL_80").lines.map((line) => line.text).join("\n");
     expect(text).toContain("Pizza Blitz");
     expect(text).toContain("Kuhngasse 1");
-    expect(text).toContain("RE-2026-0042");
-    expect(text).toContain("Jörg Maßmann");
-    expect(text).toContain("Tel. 0176 1234567");
+    expect(text).toContain("Tel. 07253 26560");
     expect(text).toContain("LIEFERUNG");
-    expect(text).toContain("Hauptstraße 2");
-    expect(text).toContain("+ Extra Käse");
-    expect(text).toContain("+ Extra Schinken");
-    expect(text).toContain("Produktrabatt");
-    expect(text).toContain("Rabatt (BLITZ10)");
-    expect(text).toContain("Liefergebühr");
-    expect(text).toMatch(/GESAMT EUR\s+34,30/);
-    expect(text).toContain("Zahlung: Bar");
-    expect(text).toContain("Status: Unbezahlt");
-    expect(text).toContain("Bitte klingeln - 2. Stock");
+    expect(text).toMatch(/^Auftragsdaten$/m);
+    expect(text).toContain("  Rechnung: RE-2026-0042");
+    expect(text).toContain("  Zahlart: Bar");
+    expect(text).toContain("  Status: Unbezahlt");
+    expect(text).toContain("  E-Mail: joerg@example.com");
+    expect(text).toContain("  Fon: 0176 1234567");
+    expect(text).toMatch(/^Anweisungen\n {2}Bitte klingeln - 2\. Stock, Tür links$/m);
+    expect(text).toMatch(/^Lieferadresse\n {2}Jörg Maßmann\n {2}Hauptstraße 2\n {2}76684 Östringen$/m);
     expect(text).not.toContain("€");
   });
 
-  it("wraps long product names and right-aligns the price on the first line", () => {
+  it("prints a Produkt / Nr / Preis / Summe table and right-aligned totals", () => {
     const lines = buildThermalReceipt(invoice, "ROLL_80").lines.map((line) => line.text);
-    const first = lines.find((line) => line.startsWith("2x Pizza Spezial"));
-    expect(first).toBeDefined();
-    expect(first!.endsWith("28,00")).toBe(true);
-    expect(first!.length).toBe(48);
-    const index = lines.indexOf(first!);
-    expect(lines[index + 1]?.startsWith("   ")).toBe(true);
+    const header = lines.find((line) => line.startsWith("Produkt"));
+    expect(header).toMatch(/^Produkt\s+Nr\s+Preis\s+Summe$/);
+    expect(header).toHaveLength(48);
+    const spaetzle = lines.find((line) => line.startsWith("Spätzle-Pfanne"));
+    expect(spaetzle).toMatch(/^Spätzle-Pfanne\s+1 x 6,00\s+6,00$/);
+    expect(spaetzle).toHaveLength(48);
+    expect(lines.find((line) => line.includes("Zwischensumme:"))).toMatch(/^\s+Zwischensumme:\s+34,00$/);
+    expect(lines.find((line) => line.includes("Gutschein"))).toMatch(/^\s+Gutschein \(BLITZ10\):\s+-2,20$/);
+    expect(lines.find((line) => line.includes("Liefergebühr:"))).toMatch(/2,50$/);
+    expect(lines.find((line) => line.includes("Summe:") && !line.includes("Zwischen"))).toMatch(/Summe:\s+34,30$/);
   });
 
-  it("starts add-ons on the line below the item, comma separated, and wraps only when that line is full", () => {
-    const burger: InvoiceView = {
-      ...invoice,
-      items: [
-        { id: "b", position: 1, description: "Hamburger\nKäse\nBacon", quantity: 1, unitPriceCents: 950, lineTotalCents: 950 },
+  it("uses the real size and add-ons from the order item and never prints the placeholder size 'Preis'", () => {
+    const items = [
+      receiptItemFromOrderItem(
         {
-          id: "c",
-          position: 2,
-          description: "Cheeseburger\nKäse\nBacon\nJalapeños\nZwiebeln\nSpiegelei\nExtra Soße",
-          quantity: 2,
-          unitPriceCents: 1_100,
-          lineTotalCents: 2_200,
+          productName: "Angebot 3",
+          variantLabel: "Preis",
+          variantDetail: "",
+          customizationJson: { choices: [{ label: "181-Grüner Salat" }, { label: "201-Gyrosteller mit gegrilltem Putenfleisch" }], extras: [] },
         },
-      ],
-    };
-    const lines = buildThermalReceipt(burger, "ROLL_80").lines.map((line) => line.text);
-    const shortIndex = lines.findIndex((line) => line.startsWith("1x Hamburger"));
-    expect(lines[shortIndex]).toMatch(/^1x Hamburger\s+9,50$/);
-    expect(lines[shortIndex]).toHaveLength(48);
-    expect(lines[shortIndex + 1]).toBe("   + Käse, + Bacon");
-    const start = lines.findIndex((line) => line.startsWith("2x Cheeseburger"));
-    const block = [lines[start]!, ...lines.slice(start + 1).filter((_, i, rest) => rest.slice(0, i + 1).every((l) => l.startsWith("   ")))];
-    expect(block.length).toBeLessThanOrEqual(3);
-    expect(block[0]!.endsWith("22,00")).toBe(true);
-    expect(block.join(" ")).toContain("+ Spiegelei");
-    expect(block.every((line) => line.length <= 48 && !/\+$/.test(line.trimEnd()))).toBe(true);
+        { sku: "222", quantity: 2, unitPriceCents: 2_850, lineTotalCents: 5_700 },
+      ),
+      receiptItemFromOrderItem(
+        { productName: "Pizza Salami", variantLabel: "Gross", variantDetail: "ca.32cm", customizationJson: { extras: [{ name: "Käse" }] } },
+        { sku: "12", quantity: 1, unitPriceCents: 1_000, lineTotalCents: 1_000 },
+      ),
+    ];
+    const lines = buildThermalReceipt(invoice, "ROLL_80", items).lines.map((line) => line.text);
+    const text = lines.join("\n");
+    expect(text).not.toMatch(/\+ Preis/);
+    expect(lines.find((line) => line.startsWith("Angebot 3"))).toMatch(/^Angebot 3\s+222\s+2 x 28,50\s+57,00$/);
+    const salami = lines.findIndex((line) => line.startsWith("Pizza Salami"));
+    expect(lines[salami]).toMatch(/^Pizza Salami Gross\s+12\s+1 x 10,00\s+10,00$/);
+    expect(lines[salami + 1]).toBe("ca.32cm");
+    expect(text).toContain("   + 181-Grüner Salat, + 201-Gyrosteller mit\n     gegrilltem Putenfleisch");
+    expect(text).toContain("   + Käse");
   });
 
-  it("prints every line thick and the items and customer tall", () => {
+  it("drops 'Preis' from invoice text when the order items are not available", () => {
+    const fromText = buildThermalReceipt(
+      { ...invoice, items: [{ id: "x", position: 1, sku: "222", description: "Angebot 3\nPreis\nTagliatelle", quantity: 1, unitPriceCents: 2_850, lineTotalCents: 2_850 }] },
+      "ROLL_80",
+    );
+    const text = fromText.lines.map((line) => line.text).join("\n");
+    expect(text).toContain("   + Tagliatelle");
+    expect(text).not.toContain("Preis,");
+    expect(text).not.toMatch(/\+ Preis/);
+  });
+
+  it("prints every line thick and the body text at double height, header unchanged", () => {
     const receipt = buildThermalReceipt(invoice, "ROLL_80");
     expect(receipt.lines.every((line) => line.bold)).toBe(true);
-    expect(receipt.lines.find((line) => line.text.startsWith("2x Pizza Spezial"))?.tall).toBe(true);
-    expect(receipt.lines.find((line) => line.text === "Jörg Maßmann")?.tall).toBe(true);
+    expect(receipt.lines.find((line) => line.text.startsWith("Pizza Spezial"))?.tall).toBe(true);
+    expect(receipt.lines.find((line) => line.text === "  Jörg Maßmann")?.tall).toBe(true);
+    expect(receipt.lines.find((line) => line.text === "Kuhngasse 1")?.tall).toBeUndefined();
+    expect(receipt.lines.find((line) => line.text === "Pizza Blitz")?.double).toBe(true);
   });
 
   it("does not print the order number", () => {
@@ -145,6 +165,7 @@ describe("thermal receipt lines", () => {
     );
     const text = pickup.lines.map((line) => line.text).join("\n");
     expect(text).toContain("ABHOLUNG");
+    expect(text).toMatch(/^Kunde\n {2}Jörg Maßmann$/m);
     expect(text).not.toContain("Hauptstraße 2");
     expect(text).not.toContain("Liefergebühr");
   });

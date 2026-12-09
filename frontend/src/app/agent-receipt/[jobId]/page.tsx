@@ -26,5 +26,5 @@ export default async function AgentReceiptPage({
       </main>
     );
   }
-  return <ThermalReceiptPrintSheet invoice={page.invoice} widthMm={widthMm} />;
+  return <ThermalReceiptPrintSheet invoice={page.invoice} items={page.receiptItems} widthMm={widthMm} />;
 }

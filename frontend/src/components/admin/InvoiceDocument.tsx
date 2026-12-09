@@ -29,7 +29,7 @@ export type InvoiceView = {
     amountPaidCents: number;
     balanceCents: number;
   };
-  items: Array<{ id: string; position: number; description: string; quantity: number; unitPriceCents: number; lineTotalCents: number }>;
+  items: Array<{ id: string; position: number; sku?: string; description: string; quantity: number; unitPriceCents: number; lineTotalCents: number }>;
   events: Array<{ id: string; type: string; detail: string | null; createdAt: string }>;
 };
 

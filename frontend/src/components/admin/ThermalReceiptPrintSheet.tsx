@@ -1,12 +1,15 @@
+import type { ReceiptItem } from "@/server/services/printing/receipt-lines";
 import type { InvoiceView } from "./InvoiceDocument";
 import { ThermalReceiptDocument } from "./ThermalReceiptDocument";
 
 /** Thermal POS receipt page for the Windows agent. Not used for A4 invoices. */
 export function ThermalReceiptPrintSheet({
   invoice,
+  items,
   widthMm = 80,
 }: {
   invoice: InvoiceView;
+  items?: ReceiptItem[];
   widthMm?: 80 | 58;
 }) {
   const pageWidth = `${widthMm}mm`;
@@ -28,43 +31,15 @@ export function ThermalReceiptPrintSheet({
     .thermal-receipt {
       width: 100%;
       font-family: "Consolas", "Courier New", monospace;
-      font-size: ${widthMm === 58 ? "10px" : "11px"};
-      line-height: 1.25;
+      /* One printer column per character: Consolas advances 0.55em per glyph. */
+      font-size: calc(${widthMm - 6}mm / var(--cols) / 0.55);
+      line-height: 1.2;
       color: #000;
     }
-    .thermal-receipt .shop-name {
-      font-size: ${widthMm === 58 ? "13px" : "15px"};
-      font-weight: 700;
-      margin: 0 0 4px;
-    }
-    .thermal-receipt p { margin: 0 0 2px; }
-    .thermal-receipt .rule {
-      border: 0;
-      border-top: 1px dashed #000;
-      margin: 6px 0;
-    }
-    .thermal-receipt .item { margin-bottom: 4px; }
-    .thermal-receipt .item-row {
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 4px;
-      align-items: start;
-    }
-    .thermal-receipt .name { word-break: break-word; padding-left: 1.6em; text-indent: -1.6em; }
-    .thermal-receipt .extras { margin: 0; padding-left: 1.6em; word-break: break-word; }
-    .thermal-receipt .totals .total-row,
-    .thermal-receipt .total-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .thermal-receipt .grand {
-      font-weight: 700;
-      margin-top: 4px;
-      font-size: 1.05em;
-    }
-    .thermal-receipt .notes { white-space: pre-wrap; word-break: break-word; }
-    .thermal-receipt .text-center { text-align: center; }
+    .thermal-receipt .line { white-space: pre; overflow: hidden; }
+    .thermal-receipt .bold { font-weight: 700; }
+    .thermal-receipt .tall { transform: scaleY(2); transform-origin: top; margin-bottom: 1.2em; }
+    .thermal-receipt .double { font-size: 2em; }
     @media print {
       .no-print, header, footer, #pb-boot, [data-intro] { display: none !important; }
     }
@@ -73,7 +48,7 @@ export function ThermalReceiptPrintSheet({
   return (
     <main className="thermal-wrap">
       <style>{style}</style>
-      <ThermalReceiptDocument invoice={invoice} widthMm={widthMm} />
+      <ThermalReceiptDocument invoice={invoice} items={items} widthMm={widthMm} />
     </main>
   );
 }

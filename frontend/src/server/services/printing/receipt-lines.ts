@@ -1,4 +1,5 @@
 import type { InvoiceView } from "@/components/admin/InvoiceDocument";
+import { customizationLines } from "@/server/services/invoices/invoice-format";
 
 /** One printable line for an ESC/POS thermal printer. Text is already wrapped to the column width. */
 export type ReceiptLine = {
@@ -121,84 +122,201 @@ function plain(text: string, width: number, options: Omit<ReceiptLine, "text"> =
   return wrapText(text, effective).map((line) => ({ ...options, text: line }));
 }
 
-/**
- * "2x Hamburger" on the price row, then "+ Käse, + Bacon" starting on the next line and wrapping only
- * when that line is full, so five extras cost one or two lines of roll instead of five.
- */
-export function itemLineParts(quantity: number, description: string) {
-  const [name = "", ...details] = description
+/** One bon row: product (with real size, never the placeholder "Preis"), add-ons, and the snapshot prices. */
+export type ReceiptItem = {
+  sku: string;
+  name: string;
+  addOns: string[];
+  note: string;
+  quantity: number;
+  unitPriceCents: number;
+  lineTotalCents: number;
+};
+
+/** Single-price products carry the variant label "Preis"; it is not a size and must not print. */
+const PLACEHOLDER_VARIANT = /^preis$/i;
+
+function discountNote(percent: number | null | undefined, originalUnitPriceCents: number | null | undefined) {
+  return percent && percent > 0 && originalUnitPriceCents ? `${percent} % Rabatt, statt ${money(originalUnitPriceCents)}` : "";
+}
+
+/** Structured row from the ordered item. Prices and quantity come from the invoice snapshot. */
+export function receiptItemFromOrderItem(
+  orderItem: {
+    productName: string;
+    variantLabel: string;
+    variantDetail: string;
+    customizationJson: unknown;
+    discountPercent?: number | null;
+    originalUnitPriceCents?: number | null;
+  },
+  invoiceItem: { sku?: string; quantity: number; unitPriceCents: number; lineTotalCents: number },
+): ReceiptItem {
+  const size = [orderItem.variantLabel, orderItem.variantDetail]
+    .map((part) => part.trim())
+    .filter((part) => part && !PLACEHOLDER_VARIANT.test(part));
+  return {
+    sku: invoiceItem.sku ?? "",
+    name: [orderItem.productName.trim(), ...size].join(" "),
+    addOns: customizationLines(orderItem.customizationJson),
+    note: discountNote(orderItem.discountPercent, orderItem.originalUnitPriceCents),
+    quantity: invoiceItem.quantity,
+    unitPriceCents: invoiceItem.unitPriceCents,
+    lineTotalCents: invoiceItem.lineTotalCents,
+  };
+}
+
+/** Fallback when only the invoice text exists: first line is the product, later lines are details. */
+export function receiptItemFromInvoiceLine(item: InvoiceView["items"][number]): ReceiptItem {
+  const [name = "", ...details] = item.description
     .split("\n")
     .map((part) => part.trim())
     .filter(Boolean);
-  const extras = details.map((detail) => (/% Rabatt/.test(detail) ? `(${detail})` : `+ ${detail}`));
-  return { title: `${quantity}x ${name}`, extras: extras.join(", ") };
+  const note = details.find((detail) => /% Rabatt/.test(detail)) ?? "";
+  return {
+    sku: item.sku ?? "",
+    name,
+    addOns: details.filter((detail) => detail !== note && !PLACEHOLDER_VARIANT.test(detail)),
+    note,
+    quantity: item.quantity,
+    unitPriceCents: item.unitPriceCents,
+    lineTotalCents: item.lineTotalCents,
+  };
 }
 
-const ITEM_INDENT = "   ";
+const ADDON_INDENT = "   ";
+/** Wrapped add-on text lines up under the word after "+ ". */
+const ADDON_HANG = "     ";
 
-function itemLines(quantity: number, description: string, priceCents: number, width: number): ReceiptLine[] {
-  const { title, extras } = itemLineParts(quantity, description);
-  const rows = columns(title, money(priceCents), width, ITEM_INDENT);
-  if (extras) rows.push(...wrapText(extras, width - ITEM_INDENT.length).map((line) => `${ITEM_INDENT}${line}`));
-  return rows.map((text) => ({ text, tall: true }));
+/**
+ * Add-ons start on the line under the product as "+ Käse, + Bacon" and only wrap when that line is full,
+ * so five extras cost one or two lines of roll instead of five.
+ */
+function addOnLines(item: ReceiptItem, width: number): string[] {
+  const rows: string[] = [];
+  if (item.addOns.length) {
+    const text = item.addOns.map((addOn) => `+ ${addOn}`).join(", ");
+    for (const line of wrapText(text, width - ADDON_HANG.length)) {
+      rows.push(`${line.startsWith("+") ? ADDON_INDENT : ADDON_HANG}${line}`);
+    }
+  }
+  if (item.note) rows.push(...wrapText(`(${item.note})`, width - ADDON_INDENT.length).map((line) => `${ADDON_INDENT}${line}`));
+  return rows;
 }
 
-/** Thermal POS receipt built only from the stored invoice snapshot. */
-export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper): ReceiptPayload {
+const NR_WIDTH = 4;
+const PRICE_WIDTH = 10;
+const SUM_WIDTH = 8;
+/** "Produkt Nr Preis Summe" needs the full 80 mm row; 58 mm stacks the numbers under the product. */
+const TABLE_MIN_WIDTH = 40;
+
+function tableRight(nr: string, price: string, sum: string) {
+  return `${nr.padStart(NR_WIDTH)} ${price.padStart(PRICE_WIDTH)} ${sum.padStart(SUM_WIDTH)}`;
+}
+
+function tableHeader(width: number): string[] {
+  if (width < TABLE_MIN_WIDTH) return [columns("Produkt", "Summe", width)[0]!];
+  const right = tableRight("Nr", "Preis", "Summe");
+  return [`${"Produkt".padEnd(width - right.length - 1)} ${right}`];
+}
+
+function itemRows(item: ReceiptItem, width: number): string[] {
+  const price = `${item.quantity} x ${money(item.unitPriceCents)}`;
+  const sum = money(item.lineTotalCents);
+  const sku = toPrinterText(item.sku);
+  if (width < TABLE_MIN_WIDTH) {
+    const meta = [sku, price, sum].filter(Boolean).join("  ");
+    return [...wrapText(item.name, width), meta.padStart(width), ...addOnLines(item, width)];
+  }
+  const right = tableRight(sku, price, sum);
+  const nameWidth = Math.max(8, width - right.length - 1);
+  const names = wrapText(item.name, nameWidth);
+  return [`${names[0]!.padEnd(nameWidth)} ${right}`, ...names.slice(1), ...addOnLines(item, width)];
+}
+
+/** "Zwischensumme:   29,00" pushed to the right edge, as on the shop's order slips. */
+function totalRow(label: string, cents: number, width: number): string[] {
+  const value = money(cents).padStart(SUM_WIDTH);
+  const text = toPrinterText(`${label}: `);
+  if (text.length + value.length <= width) return [`${text}${value}`.padStart(width)];
+  return [...wrapText(label, width), value.padStart(width)];
+}
+
+function section(title: string, width: number, body: string[]): ReceiptLine[] {
+  if (!body.length) return [];
+  const indented = body.flatMap((text) => wrapText(text, width - 2).map((line) => ({ text: `  ${line}` })));
+  return [{ text: "" }, ...plain(title, width), ...indented];
+}
+
+/** Thermal POS receipt from the stored invoice snapshot. `items` adds structure (size, add-ons) when known. */
+export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper, items?: ReceiptItem[]): ReceiptPayload {
   const width = receiptColumns(paper);
   const business = invoice.businessJson ?? {};
   const customer = invoice.customerJson ?? {};
   const totals = invoice.totalsJson;
   const delivery = customer.fulfillment === "DELIVERY";
-  const lines: ReceiptLine[] = [];
+  const header: ReceiptLine[] = [];
+  const body: ReceiptLine[] = [];
 
-  lines.push(...plain(business.tradeName || business.legalName || "Pizza Blitz", width, { align: "center", bold: true, double: true }));
-  if (business.street) lines.push(...plain(business.street, width, { align: "center" }));
+  header.push(...plain(business.tradeName || business.legalName || "Pizza Blitz", width, { align: "center", bold: true, double: true }));
+  if (business.street) header.push(...plain(business.street, width, { align: "center" }));
   const place = [business.postalCode, business.city].filter(Boolean).join(" ");
-  if (place) lines.push(...plain(place, width, { align: "center" }));
-  if (business.phone) lines.push(...plain(`Tel. ${business.phone}`, width, { align: "center" }));
-  if (business.email) lines.push(...plain(business.email, width, { align: "center" }));
-  lines.push(rule(width));
+  if (place) header.push(...plain(place, width, { align: "center" }));
+  if (business.phone) header.push(...plain(`Tel. ${business.phone}`, width, { align: "center" }));
+  if (business.email) header.push(...plain(business.email, width, { align: "center" }));
+  header.push(rule(width));
+  header.push(...plain(delivery ? "LIEFERUNG" : "ABHOLUNG", width, { double: true }));
 
-  lines.push(...plain(berlinDateTime(invoice.issuedAt), width));
-  lines.push(...plain(`Rechnung ${invoice.number}`, width));
-  lines.push(...plain(delivery ? "LIEFERUNG" : "ABHOLUNG", width, { bold: true, double: true }));
-  lines.push(rule(width));
-
-  lines.push(...plain(invoice.customerName || "Gast", width, { tall: true }));
-  if (customer.phone) lines.push(...plain(`Tel. ${customer.phone}`, width, { tall: true }));
-  if (delivery) {
-    if (customer.street) lines.push(...plain(customer.street, width, { tall: true }));
-    const customerPlace = [customer.postalCode, customer.city].filter(Boolean).join(" ");
-    if (customerPlace) lines.push(...plain(customerPlace, width, { tall: true }));
-  }
-  lines.push(rule(width));
-
-  for (const item of invoice.items) lines.push(...itemLines(item.quantity, item.description, item.lineTotalCents, width));
-  lines.push(rule(width));
-
-  const totalRow = (label: string, cents: number) => columns(label, money(cents), width).map((text) => ({ text }));
-  if (totals.productDiscountCents) lines.push(...totalRow("Produktrabatt", -totals.productDiscountCents));
-  lines.push(...totalRow("Zwischensumme", totals.subtotalCents));
-  if (totals.discountCents) lines.push(...totalRow(`Rabatt${totals.couponCode ? ` (${totals.couponCode})` : ""}`, -totals.discountCents));
-  if (totals.deliveryFeeCents) lines.push(...totalRow("Liefergebühr", totals.deliveryFeeCents));
-  const grand = columns("GESAMT EUR", money(totals.totalCents), Math.floor(width / 2));
-  for (const text of grand) lines.push({ text, bold: true, double: true });
-  lines.push(rule(width));
-
-  lines.push(...plain(`Zahlung: ${methodLabel[invoice.paymentMethod] ?? invoice.paymentMethod}`, width));
-  lines.push(...plain(`Status: ${paymentLabel[invoice.paymentStatus] ?? invoice.paymentStatus}`, width, { bold: true }));
+  const email = (customer.email || invoice.customerEmail || "").trim();
+  body.push(
+    ...section("Auftragsdaten", width, [
+      `Zeit: ${berlinDateTime(invoice.issuedAt)}`,
+      `Rechnung: ${invoice.number}`,
+      `Zahlart: ${methodLabel[invoice.paymentMethod] ?? invoice.paymentMethod}`,
+      `Status: ${paymentLabel[invoice.paymentStatus] ?? invoice.paymentStatus}`,
+      ...(email ? [`E-Mail: ${email}`] : []),
+      ...(customer.phone ? [`Fon: ${customer.phone}`] : []),
+    ]),
+  );
 
   const notes = customer.notes?.trim();
-  if (notes) {
-    lines.push(rule(width));
-    lines.push({ text: "Hinweis:", bold: true });
-    for (const part of notes.split(/\r?\n/)) lines.push(...plain(part, width));
-  }
+  body.push(...section("Anweisungen", width, notes ? notes.split(/\r?\n/).filter((part) => part.trim()) : []));
 
-  lines.push(rule(width));
-  lines.push(...plain("Vielen Dank für Ihre Bestellung!", width, { align: "center" }));
-  return { widthChars: width, lines: thick(lines), cut: true };
+  const customerPlace = [customer.postalCode, customer.city].filter(Boolean).join(" ");
+  body.push(
+    ...section(delivery ? "Lieferadresse" : "Kunde", width, [
+      invoice.customerName || "Gast",
+      ...(delivery && customer.street ? [customer.street] : []),
+      ...(delivery && customerPlace ? [customerPlace] : []),
+    ]),
+  );
+
+  body.push(rule(width));
+  body.push(...tableHeader(width).map((text) => ({ text })));
+  body.push(rule(width));
+  for (const item of items ?? invoice.items.map(receiptItemFromInvoiceLine)) {
+    body.push(...itemRows(item, width).map((text) => ({ text })));
+  }
+  body.push(rule(width));
+
+  if (totals.productDiscountCents) body.push(...totalRow("Produktrabatt", -totals.productDiscountCents, width).map((text) => ({ text })));
+  body.push(...totalRow("Zwischensumme", totals.subtotalCents, width).map((text) => ({ text })));
+  if (totals.discountCents) {
+    const coupon = totals.couponSummary || totals.couponCode;
+    body.push(...totalRow(`Gutschein${coupon ? ` (${coupon})` : ""}`, -totals.discountCents, width).map((text) => ({ text })));
+  }
+  if (totals.deliveryFeeCents) body.push(...totalRow("Liefergebühr", totals.deliveryFeeCents, width).map((text) => ({ text })));
+  const grandWidth = Math.floor(width / 2);
+  for (const text of totalRow("Summe", totals.totalCents, grandWidth)) body.push({ text, double: true });
+
+  body.push(rule(width));
+  body.push(...plain("Vielen Dank für Ihre Bestellung!", width, { align: "center" }));
+  return { widthChars: width, lines: thick([...header, ...bigger(body)]), cut: true };
+}
+
+/** Body text prints at double height (same column count) so it reads like the shop's larger order slips. */
+function bigger(lines: ReceiptLine[]): ReceiptLine[] {
+  return lines.map((line) => (line.double || !line.text || /^-+$/.test(line.text) ? line : { ...line, tall: true }));
 }
 
 /** Thermal print in normal weight is thin and pale; every line goes out emphasized. */
@@ -222,7 +340,11 @@ export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string
       ...plain(`Zeit: ${berlinDateTime(new Date().toISOString())}`, width),
       { text: ruler },
       ...plain("Umlaute: Ä Ö Ü ä ö ü ß", width),
-      ...itemLines(2, "Pizza Spezial\nKäse\nBrötchen", 2550, width),
+      ...tableHeader(width).map((text) => ({ text })),
+      ...itemRows(
+        { sku: "220", name: "Pizza Spezial Gross ca.32cm", addOns: ["Käse", "Brötchen"], note: "", quantity: 2, unitPriceCents: 1275, lineTotalCents: 2550 },
+        width,
+      ).map((text) => ({ text, tall: true })),
       rule(width),
       ...plain("Drucker verbunden.", width, { align: "center" }),
     ]),

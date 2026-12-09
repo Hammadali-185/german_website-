@@ -67,7 +67,7 @@ function openPaypalCheckoutLink(baseLink: string, amountCents: number) {
   window.open(link, "_blank", "noopener,noreferrer");
 }
 
-export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
+export function CheckoutFlow({ restaurant, initialMethods = [] }: { restaurant: Restaurant; initialMethods?: Method[] }) {
   const lines = useCart((state) => state.lines);
   const clear = useCart((state) => state.clear);
   const [hydrated, setHydrated] = useState(false);
@@ -81,7 +81,7 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
   const [notes, setNotes] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<Method["method"]>("CASH");
   const [couponCode, setCouponCode] = useState("");
-  const [methods, setMethods] = useState<Method[]>([]);
+  const [methods, setMethods] = useState<Method[]>(initialMethods);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [error, setError] = useState("");
   const [orderPlaced, setOrderPlaced] = useState(false);
@@ -148,10 +148,46 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
     api<Area[]>("/api/delivery/areas")
       .then(setAreas)
       .catch(() => setAreas([]));
+    // Methods arrive with the page; the request only refreshes them and keeps them if it fails.
     api<Method[]>("/api/payments/methods")
       .then(setMethods)
-      .catch(() => setMethods([]));
+      .catch(() => undefined);
   }, []);
+
+  const quoteBody = JSON.stringify({
+    fulfillment,
+    postalCode: address.postalCode,
+    deliveryAreaId: fulfillment === "DELIVERY" ? areaId : undefined,
+    latitude: place?.latitude,
+    longitude: place?.longitude,
+    couponCode: couponCode.trim() || undefined,
+    items: lines.map((line) => ({
+      productId: line.productId,
+      variantId: line.variantId,
+      quantity: line.quantity,
+      choiceOptionIds: line.choices.map((choice) => choice.id),
+      extraIds: line.extras.map((extra) => extra.id),
+    })),
+  });
+  const quoteRequest = useRef<{ body: string; promise: Promise<Quote> } | null>(null);
+
+  function requestQuote(body: string) {
+    if (quoteRequest.current?.body === body) return quoteRequest.current.promise;
+    const promise = api<Quote>("/api/orders/quote", { method: "POST", body });
+    const entry = { body, promise };
+    quoteRequest.current = entry;
+    // A failed request must not be reused; the next click asks the server again.
+    promise.catch(() => {
+      if (quoteRequest.current === entry) quoteRequest.current = null;
+    });
+    return promise;
+  }
+
+  // The total is calculated in the background while the customer picks a payment method,
+  // so "Summe prüfen" usually shows it immediately.
+  useEffect(() => {
+    if (step === 4 && lines.length) void requestQuote(quoteBody).catch(() => undefined);
+  }, [step, quoteBody, lines.length]);
 
   async function review() {
     if (quotingLock.current || submittingLock.current) return;
@@ -159,24 +195,7 @@ export function CheckoutFlow({ restaurant }: { restaurant: Restaurant }) {
     setQuoting(true);
     setError("");
     try {
-      const next = await api<Quote>("/api/orders/quote", {
-        method: "POST",
-        body: JSON.stringify({
-          fulfillment,
-          postalCode: address.postalCode,
-          deliveryAreaId: fulfillment === "DELIVERY" ? areaId : undefined,
-          latitude: place?.latitude,
-          longitude: place?.longitude,
-          couponCode: couponCode.trim() || undefined,
-          items: lines.map((line) => ({
-            productId: line.productId,
-            variantId: line.variantId,
-            quantity: line.quantity,
-            choiceOptionIds: line.choices.map((choice) => choice.id),
-            extraIds: line.extras.map((extra) => extra.id),
-          })),
-        }),
-      });
+      const next = await requestQuote(quoteBody);
       setQuote(next);
       setStep(5);
     } catch (caught) {

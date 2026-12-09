@@ -272,7 +272,7 @@ describe("automatic thermal receipt print queue", () => {
     expect(receipt.widthChars).toBe(48);
     expect(receiptText).toContain("Jörg Maß");
     expect(receiptText).toContain("+ Extra Käse");
-    expect(receiptText).toMatch(/GESAMT EUR\s+19,50/);
+    expect(receiptText).toMatch(/Summe:\s+19,50/);
     await expect(receiptForClaim("someone-else", first.id, first.claimToken)).rejects.toMatchObject({ status: 404 });
     await expect(receiptForClaim(created.agent.id, first.id, "wrong-claim")).rejects.toMatchObject({ status: 404 });
     const file = await jobDocument(created.agent.id, first.id, first.claimToken);
