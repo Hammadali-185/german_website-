@@ -64,8 +64,11 @@ async function touchOrder(orderId: string | null | undefined) {
 
 const PRINTABLE_STATUSES = ["PENDING", "ACCEPTED", "PREPARING", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "COMPLETED"] as const;
 
-/** One automatic print when the order is placed. The admin portal does not have to be open. */
-export async function queueConfirmedPrint(orderId: string) {
+/**
+ * Durable "print this order" marker. Cheap enough for the checkout response; the invoice and job are
+ * built by processCheckoutPrint, which drainPrintIntents also retries on every agent poll.
+ */
+export async function recordConfirmedPrintIntent(orderId: string) {
   await ensurePrintStorage();
   const order = await prisma.order.findUnique({
     where: { id: orderId },
@@ -78,6 +81,13 @@ export async function queueConfirmedPrint(orderId: string) {
     create: { orderId, dedupeKey: "AUTO" },
     update: {},
   });
+  return { skipped: null };
+}
+
+/** One automatic print when the order is placed. The admin portal does not have to be open. */
+export async function queueConfirmedPrint(orderId: string) {
+  const intent = await recordConfirmedPrintIntent(orderId);
+  if (intent.skipped) return { skipped: intent.skipped };
   return processCheckoutPrint(orderId);
 }
 

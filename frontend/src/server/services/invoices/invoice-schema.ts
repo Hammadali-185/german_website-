@@ -1,4 +1,4 @@
-import { prisma } from "@/server/db/prisma";
+import { schemaBootstrap } from "@/server/db/schema-bootstrap";
 
 const MIGRATION = "20261205120000_invoices";
 const CHECKSUM = "c500ac1b626884147a68f5a08139dbacaa6e733b39387a15cab961de794fc882";
@@ -94,14 +94,4 @@ const statements = [
    WHERE NOT EXISTS (SELECT 1 FROM "_prisma_migrations" WHERE "migration_name" = '${MIGRATION}')`,
 ];
 
-let ready: Promise<void> | null = null;
-
-export function ensureInvoiceStorage() {
-  ready ??= (async () => {
-    for (const statement of statements) await prisma.$executeRawUnsafe(statement);
-  })().catch((error) => {
-    ready = null;
-    throw error;
-  });
-  return ready;
-}
+export const ensureInvoiceStorage = schemaBootstrap("invoice", statements);

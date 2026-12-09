@@ -1,4 +1,4 @@
-import { prisma } from "@/server/db/prisma";
+import { schemaBootstrap } from "@/server/db/schema-bootstrap";
 
 const statements = [
   `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "discountPercent" INTEGER`,
@@ -10,14 +10,4 @@ const statements = [
   `ALTER TABLE "OrderItem" ADD COLUMN IF NOT EXISTS "productDiscountCents" INTEGER NOT NULL DEFAULT 0`,
 ];
 
-let ready: Promise<void> | null = null;
-
-export function ensureDiscountStorage() {
-  ready ??= (async () => {
-    for (const statement of statements) await prisma.$executeRawUnsafe(statement);
-  })().catch((error) => {
-    ready = null;
-    throw error;
-  });
-  return ready;
-}
+export const ensureDiscountStorage = schemaBootstrap("discount", statements);

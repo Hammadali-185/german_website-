@@ -122,16 +122,25 @@ function plain(text: string, width: number, options: Omit<ReceiptLine, "text"> =
 }
 
 /**
- * "2x Hamburger + Käse, + Bacon": add-ons stay on the item line and only wrap when the row is full,
- * so five extras cost one or two lines of roll instead of five.
+ * "2x Hamburger" on the price row, then "+ Käse, + Bacon" starting on the next line and wrapping only
+ * when that line is full, so five extras cost one or two lines of roll instead of five.
  */
-export function itemLineText(quantity: number, description: string) {
+export function itemLineParts(quantity: number, description: string) {
   const [name = "", ...details] = description
     .split("\n")
     .map((part) => part.trim())
     .filter(Boolean);
   const extras = details.map((detail) => (/% Rabatt/.test(detail) ? `(${detail})` : `+ ${detail}`));
-  return [`${quantity}x ${name}`, extras.join(", ")].filter(Boolean).join(" ");
+  return { title: `${quantity}x ${name}`, extras: extras.join(", ") };
+}
+
+const ITEM_INDENT = "   ";
+
+function itemLines(quantity: number, description: string, priceCents: number, width: number): ReceiptLine[] {
+  const { title, extras } = itemLineParts(quantity, description);
+  const rows = columns(title, money(priceCents), width, ITEM_INDENT);
+  if (extras) rows.push(...wrapText(extras, width - ITEM_INDENT.length).map((line) => `${ITEM_INDENT}${line}`));
+  return rows.map((text) => ({ text, tall: true }));
 }
 
 /** Thermal POS receipt built only from the stored invoice snapshot. */
@@ -165,11 +174,7 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper): 
   }
   lines.push(rule(width));
 
-  for (const item of invoice.items) {
-    for (const text of columns(itemLineText(item.quantity, item.description), money(item.lineTotalCents), width, "   ")) {
-      lines.push({ text, tall: true });
-    }
-  }
+  for (const item of invoice.items) lines.push(...itemLines(item.quantity, item.description, item.lineTotalCents, width));
   lines.push(rule(width));
 
   const totalRow = (label: string, cents: number) => columns(label, money(cents), width).map((text) => ({ text }));
@@ -217,7 +222,7 @@ export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string
       ...plain(`Zeit: ${berlinDateTime(new Date().toISOString())}`, width),
       { text: ruler },
       ...plain("Umlaute: Ä Ö Ü ä ö ü ß", width),
-      ...columns("2x Pizza Spezial mit Käse und Brötchen", money(2550), width, "   ").map((text) => ({ text, tall: true })),
+      ...itemLines(2, "Pizza Spezial\nKäse\nBrötchen", 2550, width),
       rule(width),
       ...plain("Drucker verbunden.", width, { align: "center" }),
     ]),

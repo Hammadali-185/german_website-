@@ -614,3 +614,10 @@ model RateLimitBucket {
   count   Int      @default(0)
   resetAt DateTime
 }
+
+/// Which runtime DDL bootstrap (print, invoice, discount) has been applied, by statement hash.
+model SchemaBootstrap {
+  name      String   @id
+  hash      String
+  appliedAt DateTime @default(now())
+}

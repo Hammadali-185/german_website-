@@ -22,7 +22,13 @@ import { quoteCoupon, reserveCoupon } from "../admin/coupons.service.js";
 import { assertPaymentReady } from "../payments/payments.service.js";
 import { cartItemSchema, orderSchema, quoteSchema } from "./orders.schema.js";
 import { isQaIdempotencyKey, isQaNotes, QA_NOTES_PREFIX } from "./qa-order.js";
-import { cancelPendingPrints, queueConfirmedPrint } from "../printing/print.service.js";
+import {
+  cancelPendingPrints,
+  processCheckoutPrint,
+  queueConfirmedPrint,
+  recordConfirmedPrintIntent,
+} from "../printing/print.service.js";
+import { afterResponse } from "@/server/utils/after-response";
 import { ensureDiscountStorage } from "../discounts/discount-schema.js";
 
 type CartItem = z.infer<typeof cartItemSchema>;
@@ -47,16 +53,18 @@ export function presentOrder<T extends { publicNumber: number; trackingTokenHash
 
 export async function priceItems(items: CartItem[]) {
   await ensureDiscountStorage();
+  const variants = await prisma.productVariant.findMany({
+    where: { id: { in: [...new Set(items.map((item) => item.variantId))] } },
+    include: {
+      product: true,
+      choiceGroups: { include: { options: true } },
+      extraPrices: { include: { extra: true } },
+    },
+  });
+  const variantsById = new Map(variants.map((variant) => [variant.id, variant]));
   const lines = [];
   for (const item of items) {
-    const variant = await prisma.productVariant.findUnique({
-      where: { id: item.variantId },
-      include: {
-        product: true,
-        choiceGroups: { include: { options: true } },
-        extraPrices: { include: { extra: true } },
-      },
-    });
+    const variant = variantsById.get(item.variantId);
     if (!variant || variant.productId !== item.productId) {
       throw new HttpError(400, "Eine Produktvariante ist ungültig.", "PRODUCT");
     }
@@ -165,7 +173,7 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
   if (qaOrder && !isQaNotes(input.notes)) {
     input = { ...input, notes: `${QA_NOTES_PREFIX} ${input.notes}`.trim() };
   }
-  const priced = await priceItems(input.items);
+  const [priced, restaurant] = await Promise.all([priceItems(input.items), prisma.restaurant.findFirst()]);
   const latitude = input.address.latitude ?? input.latitude;
   const longitude = input.address.longitude ?? input.longitude;
   const allowance = await assertOrderAllowed({
@@ -178,7 +186,6 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
   });
   if (!allowance.decision.ok) throw new HttpError(400, "Die Bestellung kann so nicht geliefert werden.", "DELIVERY");
 
-  const restaurant = await prisma.restaurant.findFirst();
   if (input.fulfillment === "PICKUP" && !restaurant) {
     throw new HttpError(503, "Restaurantdaten sind noch nicht geladen.", "NOT_READY");
   }
@@ -201,9 +208,9 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
         if (input.idempotencyKey) {
           const existing = await tx.order.findUnique({
             where: { idempotencyKey: input.idempotencyKey },
-            include: orderInclude,
+            select: { id: true },
           });
-          if (existing) return existing;
+          if (existing) return tx.order.findUniqueOrThrow({ where: { id: existing.id }, include: orderInclude });
         }
         const coupon = input.couponCode?.trim()
           ? await reserveCoupon(tx, {
@@ -309,7 +316,7 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
     const duplicate = Boolean(input.idempotencyKey && order.trackingTokenHash !== hashToken(trackingToken));
     if (!duplicate) {
       const code = orderCode(order.publicNumber);
-      await prisma.notification
+      const adminNotification = prisma.notification
         .create({
           data: {
             audience: "ADMIN",
@@ -321,20 +328,21 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
           },
         })
         .catch((error) => console.warn("[order] admin notification", error instanceof Error ? error.message : "failed"));
-      if (userId && !qaOrder) {
-        await prisma.notification
-          .create({
-            data: {
-              audience: "CUSTOMER",
-              userId,
-              orderId: order.id,
-              title: `Bestellung ${code}`,
-              body: customerStatusMessage("PENDING", order.fulfillment),
-            },
-          })
-          .catch((error) => console.warn("[order] customer notification", error instanceof Error ? error.message : "failed"));
-      }
-      await prisma.realtimeOutbox
+      const customerNotification =
+        userId && !qaOrder
+          ? prisma.notification
+              .create({
+                data: {
+                  audience: "CUSTOMER",
+                  userId,
+                  orderId: order.id,
+                  title: `Bestellung ${code}`,
+                  body: customerStatusMessage("PENDING", order.fulfillment),
+                },
+              })
+              .catch((error) => console.warn("[order] customer notification", error instanceof Error ? error.message : "failed"))
+          : null;
+      const outbox = prisma.realtimeOutbox
         .create({
           data: {
             type: "order.created",
@@ -342,12 +350,22 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
           },
         })
         .catch((error) => console.warn("[order] outbox", error instanceof Error ? error.message : "failed"));
+      await Promise.all([adminNotification, customerNotification, outbox]);
       schedulePublish();
     }
     // The owner's printer runs without the admin portal. A repeated checkout does not print again.
-    await queueConfirmedPrint(order.id).catch((error) => {
+    // Only the intent is written before responding; invoice + bon job follow after the response.
+    const printIntent = await recordConfirmedPrintIntent(order.id).catch((error) => {
       console.warn("[print] order", error instanceof Error ? error.message : "failed");
+      return null;
     });
+    if (printIntent && !printIntent.skipped) {
+      await afterResponse(() =>
+        processCheckoutPrint(order.id).catch((error) => {
+          console.warn("[print] order", error instanceof Error ? error.message : "failed");
+        }),
+      );
+    }
     return { ...presentOrder(order), trackingToken: duplicate ? undefined : trackingToken, qa: qaOrder };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && input.idempotencyKey) {

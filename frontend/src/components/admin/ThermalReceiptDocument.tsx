@@ -1,5 +1,5 @@
 import { formatEuro, formatGermanDate } from "@/lib/format";
-import { itemLineText } from "@/server/services/printing/receipt-lines";
+import { itemLineParts } from "@/server/services/printing/receipt-lines";
 import type { InvoiceView } from "./InvoiceDocument";
 
 const methodLabel: Record<string, string> = { CASH: "Bar", PAYPAL: "PayPal", CARD: "Karte", SOFORT: "Sofort" };
@@ -72,14 +72,18 @@ export function ThermalReceiptDocument({
       <hr className="rule" />
 
       <section className="items">
-        {invoice.items.map((item) => (
-          <div key={item.id} className="item">
-            <div className="item-row">
-              <span className="name">{itemLineText(item.quantity, item.description)}</span>
-              <span className="price">{formatEuro(item.lineTotalCents)}</span>
+        {invoice.items.map((item) => {
+          const { title, extras } = itemLineParts(item.quantity, item.description);
+          return (
+            <div key={item.id} className="item">
+              <div className="item-row">
+                <span className="name">{title}</span>
+                <span className="price">{formatEuro(item.lineTotalCents)}</span>
+              </div>
+              {extras ? <p className="extras">{extras}</p> : null}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </section>
 
       <hr className="rule" />

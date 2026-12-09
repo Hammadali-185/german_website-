@@ -1,4 +1,4 @@
-import { prisma } from "@/server/db/prisma";
+import { schemaBootstrap } from "@/server/db/schema-bootstrap";
 
 const statements = [
   `DO $$ BEGIN
@@ -116,14 +116,4 @@ const statements = [
    EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
 ];
 
-let ready: Promise<void> | null = null;
-
-export function ensurePrintStorage() {
-  ready ??= (async () => {
-    for (const statement of statements) await prisma.$executeRawUnsafe(statement);
-  })().catch((error) => {
-    ready = null;
-    throw error;
-  });
-  return ready;
-}
+export const ensurePrintStorage = schemaBootstrap("print", statements);

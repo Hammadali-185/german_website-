@@ -51,6 +51,7 @@ export function ThermalReceiptPrintSheet({
       align-items: start;
     }
     .thermal-receipt .name { word-break: break-word; padding-left: 1.6em; text-indent: -1.6em; }
+    .thermal-receipt .extras { margin: 0; padding-left: 1.6em; word-break: break-word; }
     .thermal-receipt .totals .total-row,
     .thermal-receipt .total-row {
       display: flex;

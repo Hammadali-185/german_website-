@@ -92,7 +92,7 @@ describe("thermal receipt lines", () => {
     expect(lines[index + 1]?.startsWith("   ")).toBe(true);
   });
 
-  it("keeps add-ons on the item line, comma separated, and wraps only when the row is full", () => {
+  it("starts add-ons on the line below the item, comma separated, and wraps only when that line is full", () => {
     const burger: InvoiceView = {
       ...invoice,
       items: [
@@ -108,8 +108,10 @@ describe("thermal receipt lines", () => {
       ],
     };
     const lines = buildThermalReceipt(burger, "ROLL_80").lines.map((line) => line.text);
-    const short = lines.find((line) => line.startsWith("1x Hamburger"));
-    expect(short).toMatch(/^1x Hamburger \+ Käse, \+ Bacon\s+9,50$/);
+    const shortIndex = lines.findIndex((line) => line.startsWith("1x Hamburger"));
+    expect(lines[shortIndex]).toMatch(/^1x Hamburger\s+9,50$/);
+    expect(lines[shortIndex]).toHaveLength(48);
+    expect(lines[shortIndex + 1]).toBe("   + Käse, + Bacon");
     const start = lines.findIndex((line) => line.startsWith("2x Cheeseburger"));
     const block = [lines[start]!, ...lines.slice(start + 1).filter((_, i, rest) => rest.slice(0, i + 1).every((l) => l.startsWith("   ")))];
     expect(block.length).toBeLessThanOrEqual(3);
