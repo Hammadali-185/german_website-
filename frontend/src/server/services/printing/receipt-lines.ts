@@ -1,5 +1,4 @@
 import type { InvoiceView } from "@/components/admin/InvoiceDocument";
-import { customizationLines } from "@/server/services/invoices/invoice-format";
 
 /** One printable line for an ESC/POS thermal printer. Text is already wrapped to the column width. */
 export type ReceiptLine = {
@@ -122,16 +121,40 @@ function plain(text: string, width: number, options: Omit<ReceiptLine, "text"> =
   return wrapText(text, effective).map((line) => ({ ...options, text: line }));
 }
 
-/** One bon row: product (with real size, never the placeholder "Preis"), add-ons, and the snapshot prices. */
+/** One extra under a product. priceCents 0 prints without a price (included extras are free). */
+export type ReceiptAddOn = { name: string; priceCents: number };
+
+/** One bon row: product, its real size (never the placeholder "Preis"), add-ons, and the snapshot prices. */
 export type ReceiptItem = {
   sku: string;
   name: string;
-  addOns: string[];
+  size: string;
+  addOns: ReceiptAddOn[];
   note: string;
   quantity: number;
   unitPriceCents: number;
   lineTotalCents: number;
 };
+
+/** Choices and extras as stored on the order item, each with its own price. */
+function addOnsFromCustomization(value: unknown): ReceiptAddOn[] {
+  if (!value || typeof value !== "object") return [];
+  const record = value as { choices?: unknown; extras?: unknown };
+  const addOns: ReceiptAddOn[] = [];
+  for (const list of [record.choices, record.extras]) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue;
+      const extra = entry as { label?: unknown; name?: unknown; priceCents?: unknown; quantity?: unknown; included?: unknown };
+      const name = (typeof extra.label === "string" ? extra.label : typeof extra.name === "string" ? extra.name : "").trim();
+      if (!name) continue;
+      const quantity = typeof extra.quantity === "number" && extra.quantity > 1 ? extra.quantity : 1;
+      const price = extra.included === true || typeof extra.priceCents !== "number" ? 0 : extra.priceCents;
+      addOns.push({ name: quantity > 1 ? `${name} x ${quantity}` : name, priceCents: price });
+    }
+  }
+  return addOns;
+}
 
 /** Single-price products carry the variant label "Preis"; it is not a size and must not print. */
 const PLACEHOLDER_VARIANT = /^preis$/i;
@@ -157,8 +180,9 @@ export function receiptItemFromOrderItem(
     .filter((part) => part && !PLACEHOLDER_VARIANT.test(part));
   return {
     sku: invoiceItem.sku ?? "",
-    name: [orderItem.productName.trim(), ...size].join(" "),
-    addOns: customizationLines(orderItem.customizationJson),
+    name: orderItem.productName.trim(),
+    size: size.join(" "),
+    addOns: addOnsFromCustomization(orderItem.customizationJson),
     note: discountNote(orderItem.discountPercent, orderItem.originalUnitPriceCents),
     quantity: invoiceItem.quantity,
     unitPriceCents: invoiceItem.unitPriceCents,
@@ -176,7 +200,10 @@ export function receiptItemFromInvoiceLine(item: InvoiceView["items"][number]): 
   return {
     sku: item.sku ?? "",
     name,
-    addOns: details.filter((detail) => detail !== note && !PLACEHOLDER_VARIANT.test(detail)),
+    size: "",
+    addOns: details
+      .filter((detail) => detail !== note && !PLACEHOLDER_VARIANT.test(detail))
+      .map((detail) => ({ name: detail, priceCents: 0 })),
     note,
     quantity: item.quantity,
     unitPriceCents: item.unitPriceCents,
@@ -188,15 +215,12 @@ const ADDON_INDENT = "   ";
 /** Wrapped add-on text lines up under the word after "+ ". */
 const ADDON_HANG = "     ";
 
-/**
- * Add-ons start on the line under the product as "+ Käse, + Bacon" and only wrap when that line is full,
- * so five extras cost one or two lines of roll instead of five.
- */
+/** Each extra on its own line under the product, "+ Hackfleisch 1,00", wrapping under the extra's name. */
 function addOnLines(item: ReceiptItem, width: number): string[] {
   const rows: string[] = [];
-  if (item.addOns.length) {
-    const text = item.addOns.map((addOn) => `+ ${addOn}`).join(", ");
-    for (const line of wrapText(text, width - ADDON_HANG.length)) {
+  for (const addOn of item.addOns) {
+    const price = addOn.priceCents > 0 ? ` ${money(addOn.priceCents)}` : "";
+    for (const line of wrapText(`+ ${addOn.name}${price}`, width - ADDON_HANG.length)) {
       rows.push(`${line.startsWith("+") ? ADDON_INDENT : ADDON_HANG}${line}`);
     }
   }
@@ -205,8 +229,9 @@ function addOnLines(item: ReceiptItem, width: number): string[] {
 }
 
 const NR_WIDTH = 4;
-const PRICE_WIDTH = 10;
-const SUM_WIDTH = 8;
+/** Wide enough for a unit price ("14,50"); the quantity "1 x" stacks above it. */
+const PRICE_WIDTH = 7;
+const SUM_WIDTH = 7;
 /** "Produkt Nr Preis Summe" needs the full 80 mm row; 58 mm stacks the numbers under the product. */
 const TABLE_MIN_WIDTH = 40;
 
@@ -220,18 +245,26 @@ function tableHeader(width: number): string[] {
   return [`${"Produkt".padEnd(width - right.length - 1)} ${right}`];
 }
 
+/**
+ * Like the shop's slips: the product line carries the number, "1 x" and the line total, the next line
+ * carries the size and the unit price, and every extra follows on its own line underneath.
+ */
 function itemRows(item: ReceiptItem, width: number): string[] {
-  const price = `${item.quantity} x ${money(item.unitPriceCents)}`;
   const sum = money(item.lineTotalCents);
   const sku = toPrinterText(item.sku);
   if (width < TABLE_MIN_WIDTH) {
-    const meta = [sku, price, sum].filter(Boolean).join("  ");
-    return [...wrapText(item.name, width), meta.padStart(width), ...addOnLines(item, width)];
+    const meta = [sku, `${item.quantity} x`, money(item.unitPriceCents), sum].filter(Boolean).join("  ");
+    return [...wrapText(item.name, width), ...(item.size ? wrapText(item.size, width) : []), meta.padStart(width), ...addOnLines(item, width)];
   }
-  const right = tableRight(sku, price, sum);
-  const nameWidth = Math.max(8, width - right.length - 1);
-  const names = wrapText(item.name, nameWidth);
-  return [`${names[0]!.padEnd(nameWidth)} ${right}`, ...names.slice(1), ...addOnLines(item, width)];
+  const nameWidth = Math.max(8, width - tableRight("", "", "").length - 1);
+  const left = [...wrapText(item.name, nameWidth), ...(item.size ? wrapText(item.size, nameWidth) : [])];
+  const rows = left.map((text, index) => {
+    if (index === 0) return `${text.padEnd(nameWidth)} ${tableRight(sku, `${item.quantity} x`, sum)}`;
+    if (index === 1) return `${text.padEnd(nameWidth)} ${tableRight("", money(item.unitPriceCents), "")}`;
+    return text;
+  });
+  if (left.length === 1) rows.push(`${"".padEnd(nameWidth)} ${tableRight("", money(item.unitPriceCents), "")}`);
+  return [...rows, ...addOnLines(item, width)];
 }
 
 /** "Zwischensumme:   29,00" pushed to the right edge, as on the shop's order slips. */
@@ -342,7 +375,19 @@ export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string
       ...plain("Umlaute: Ä Ö Ü ä ö ü ß", width),
       ...tableHeader(width).map((text) => ({ text })),
       ...itemRows(
-        { sku: "220", name: "Pizza Spezial Gross ca.32cm", addOns: ["Käse", "Brötchen"], note: "", quantity: 2, unitPriceCents: 1275, lineTotalCents: 2550 },
+        {
+          sku: "220",
+          name: "Pizza Spezial",
+          size: "Gross ca.32cm",
+          addOns: [
+            { name: "Käse", priceCents: 100 },
+            { name: "Brötchen", priceCents: 0 },
+          ],
+          note: "",
+          quantity: 2,
+          unitPriceCents: 1275,
+          lineTotalCents: 2550,
+        },
         width,
       ).map((text) => ({ text, tall: true })),
       rule(width),

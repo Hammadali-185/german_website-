@@ -91,16 +91,17 @@ describe("thermal receipt lines", () => {
     const header = lines.find((line) => line.startsWith("Produkt"));
     expect(header).toMatch(/^Produkt\s+Nr\s+Preis\s+Summe$/);
     expect(header).toHaveLength(48);
-    const spaetzle = lines.find((line) => line.startsWith("Spätzle-Pfanne"));
-    expect(spaetzle).toMatch(/^Spätzle-Pfanne\s+1 x 6,00\s+6,00$/);
-    expect(spaetzle).toHaveLength(48);
+    const spaetzle = lines.findIndex((line) => line.startsWith("Spätzle-Pfanne"));
+    expect(lines[spaetzle]).toMatch(/^Spätzle-Pfanne\s+1 x\s+6,00$/);
+    expect(lines[spaetzle]).toHaveLength(48);
+    expect(lines[spaetzle + 1]).toMatch(/^\s+6,00\s*$/);
     expect(lines.find((line) => line.includes("Zwischensumme:"))).toMatch(/^\s+Zwischensumme:\s+34,00$/);
     expect(lines.find((line) => line.includes("Gutschein"))).toMatch(/^\s+Gutschein \(BLITZ10\):\s+-2,20$/);
     expect(lines.find((line) => line.includes("Liefergebühr:"))).toMatch(/2,50$/);
     expect(lines.find((line) => line.includes("Summe:") && !line.includes("Zwischen"))).toMatch(/Summe:\s+34,30$/);
   });
 
-  it("uses the real size and add-ons from the order item and never prints the placeholder size 'Preis'", () => {
+  it("prints the size and each extra on its own line under the product, with the extra's price", () => {
     const items = [
       receiptItemFromOrderItem(
         {
@@ -112,19 +113,34 @@ describe("thermal receipt lines", () => {
         { sku: "222", quantity: 2, unitPriceCents: 2_850, lineTotalCents: 5_700 },
       ),
       receiptItemFromOrderItem(
-        { productName: "Pizza Salami", variantLabel: "Gross", variantDetail: "ca.32cm", customizationJson: { extras: [{ name: "Käse" }] } },
-        { sku: "12", quantity: 1, unitPriceCents: 1_000, lineTotalCents: 1_000 },
+        {
+          productName: "Pizza Salami",
+          variantLabel: "Klein",
+          variantDetail: "ca.28cm",
+          customizationJson: {
+            extras: [
+              { name: "Hackfleisch", priceCents: 100 },
+              { name: "Milde Peperoni mit", priceCents: 80 },
+              { name: "Käserandfüllung", priceCents: 200 },
+            ],
+          },
+        },
+        { sku: "102", quantity: 1, unitPriceCents: 900, lineTotalCents: 1_280 },
       ),
     ];
     const lines = buildThermalReceipt(invoice, "ROLL_80", items).lines.map((line) => line.text);
     const text = lines.join("\n");
     expect(text).not.toMatch(/\+ Preis/);
-    expect(lines.find((line) => line.startsWith("Angebot 3"))).toMatch(/^Angebot 3\s+222\s+2 x 28,50\s+57,00$/);
+
+    const offer = lines.findIndex((line) => line.startsWith("Angebot 3"));
+    expect(lines[offer]).toMatch(/^Angebot 3\s+222\s+2 x\s+57,00$/);
+    expect(lines[offer + 1]).toMatch(/^\s+28,50\s*$/);
+    expect(text).toContain("   + 181-Grüner Salat\n   + 201-Gyrosteller mit gegrilltem\n     Putenfleisch");
+
     const salami = lines.findIndex((line) => line.startsWith("Pizza Salami"));
-    expect(lines[salami]).toMatch(/^Pizza Salami Gross\s+12\s+1 x 10,00\s+10,00$/);
-    expect(lines[salami + 1]).toBe("ca.32cm");
-    expect(text).toContain("   + 181-Grüner Salat, + 201-Gyrosteller mit\n     gegrilltem Putenfleisch");
-    expect(text).toContain("   + Käse");
+    expect(lines[salami]).toMatch(/^Pizza Salami\s+102\s+1 x\s+12,80$/);
+    expect(lines[salami + 1]).toMatch(/^Klein ca\.28cm\s+9,00\s*$/);
+    expect(lines.slice(salami + 2, salami + 5)).toEqual(["   + Hackfleisch 1,00", "   + Milde Peperoni mit 0,80", "   + Käserandfüllung 2,00"]);
   });
 
   it("drops 'Preis' from invoice text when the order items are not available", () => {
