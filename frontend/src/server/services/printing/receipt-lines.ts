@@ -6,6 +6,8 @@ export type ReceiptLine = {
   align?: "left" | "center" | "right";
   bold?: boolean;
   double?: boolean;
+  /** Double height, normal width: easier to read without halving the columns. */
+  tall?: boolean;
 };
 
 export type ReceiptPayload = {
@@ -154,18 +156,18 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper): 
   lines.push(...plain(delivery ? "LIEFERUNG" : "ABHOLUNG", width, { bold: true, double: true }));
   lines.push(rule(width));
 
-  lines.push(...plain(invoice.customerName || "Gast", width, { bold: true }));
-  if (customer.phone) lines.push(...plain(`Tel. ${customer.phone}`, width));
+  lines.push(...plain(invoice.customerName || "Gast", width, { tall: true }));
+  if (customer.phone) lines.push(...plain(`Tel. ${customer.phone}`, width, { tall: true }));
   if (delivery) {
-    if (customer.street) lines.push(...plain(customer.street, width));
+    if (customer.street) lines.push(...plain(customer.street, width, { tall: true }));
     const customerPlace = [customer.postalCode, customer.city].filter(Boolean).join(" ");
-    if (customerPlace) lines.push(...plain(customerPlace, width));
+    if (customerPlace) lines.push(...plain(customerPlace, width, { tall: true }));
   }
   lines.push(rule(width));
 
   for (const item of invoice.items) {
     for (const text of columns(itemLineText(item.quantity, item.description), money(item.lineTotalCents), width, "   ")) {
-      lines.push({ text, bold: true });
+      lines.push({ text, tall: true });
     }
   }
   lines.push(rule(width));
@@ -191,7 +193,12 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper): 
 
   lines.push(rule(width));
   lines.push(...plain("Vielen Dank für Ihre Bestellung!", width, { align: "center" }));
-  return { widthChars: width, lines, cut: true };
+  return { widthChars: width, lines: thick(lines), cut: true };
+}
+
+/** Thermal print in normal weight is thin and pale; every line goes out emphasized. */
+function thick(lines: ReceiptLine[]): ReceiptLine[] {
+  return lines.map((line) => ({ ...line, bold: true }));
 }
 
 /** Test slip: shows the column width and German characters without any order data. */
@@ -201,8 +208,8 @@ export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string
   return {
     widthChars: width,
     cut: true,
-    lines: [
-      ...plain(shopName, width, { align: "center", bold: true, double: true }),
+    lines: thick([
+      ...plain(shopName, width, { align: "center", double: true }),
       ...plain("Testdruck (Bon)", width, { align: "center" }),
       rule(width),
       ...plain(`Papier: ${paper === "ROLL_58" ? "58" : "80"} mm, ${width} Zeichen`, width),
@@ -210,9 +217,9 @@ export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string
       ...plain(`Zeit: ${berlinDateTime(new Date().toISOString())}`, width),
       { text: ruler },
       ...plain("Umlaute: Ä Ö Ü ä ö ü ß", width),
-      ...columns("2x Pizza Spezial mit Käse und Brötchen", money(2550), width, "   ").map((text) => ({ text })),
+      ...columns("2x Pizza Spezial mit Käse und Brötchen", money(2550), width, "   ").map((text) => ({ text, tall: true })),
       rule(width),
-      ...plain("Drucker verbunden.", width, { align: "center", bold: true }),
-    ],
+      ...plain("Drucker verbunden.", width, { align: "center" }),
+    ]),
   };
 }

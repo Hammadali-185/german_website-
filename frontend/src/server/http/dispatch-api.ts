@@ -217,7 +217,6 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
   }
 
   if (method === "POST" && join === "orders/quote") {
-    await consumeRateLimit({ key: clientKey(req, "order"), limit: 30, windowMs: 15 * 60 * 1000 });
     return json(await quoteOrder(quoteSchema.parse(await req.json())));
   }
 
@@ -233,18 +232,16 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
   }
 
   if (method === "GET" && path[0] === "orders" && path[1] === "track" && path.length === 3) {
-    await consumeRateLimit({ key: clientKey(req, "order"), limit: 30, windowMs: 15 * 60 * 1000 });
     return json(withPaypalPresentation(await getOrderByTrackingToken(path[2]!)));
   }
 
   if (method === "GET" && path[0] === "orders" && path[1] === "track" && path[3] === "sync" && path.length === 4) {
-    await consumeRateLimit({ key: clientKey(req, "order"), limit: 30, windowMs: 15 * 60 * 1000 });
     const query = syncQuerySchema.parse(q());
     return json(await syncTrackedOrder(path[2]!, query.since ?? null, query.sinceId ?? null));
   }
 
   if (method === "POST" && path[0] === "orders" && path[1] === "track" && path[3] === "paypal-reference" && path.length === 4) {
-    await consumeRateLimit({ key: clientKey(req, "order"), limit: 30, windowMs: 15 * 60 * 1000 });
+    await consumeRateLimit({ key: clientKey(req, "paypal-ref"), limit: 20, windowMs: 15 * 60 * 1000 });
     const body = z.object({ transactionId: z.string().min(1).max(80) }).parse(await req.json());
     const { submitPaypalTransactionId } = await import("@/server/services/payments/paypal-manual.service");
     return json(await submitPaypalTransactionId({ trackingToken: path[2]!, transactionId: body.transactionId }));
@@ -267,7 +264,7 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
   }
 
   if (method === "POST" && join === "contact") {
-    await consumeRateLimit({ key: clientKey(req, "order"), limit: 30, windowMs: 15 * 60 * 1000 });
+    await consumeRateLimit({ key: clientKey(req, "contact"), limit: 10, windowMs: 15 * 60 * 1000 });
     const body = contactSchema.parse(await req.json());
     const message = await prisma.contactMessage.create({ data: body });
     return NextResponse.json({ id: message.id, stored: true, emailed: false }, { status: 201 });

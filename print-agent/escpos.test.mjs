@@ -19,6 +19,15 @@ test("receipt starts with init, Chinese mode off, PC850 and ends with feed and c
   assert.deepEqual(bytes.slice(-4), [0x1d, 0x56, 0x42, 0x00]);
 });
 
+test("double-strike is on for the whole receipt and tall lines use double height only", () => {
+  const bytes = [...buildEscPos({ lines: [{ text: "A", tall: true }, { text: "B" }], cut: false })];
+  assert.deepEqual(bytes.slice(9, 12), [0x1b, 0x47, 1]);
+  const a = bytes.indexOf(0x41);
+  assert.deepEqual(bytes.slice(a - 3, a), [0x1d, 0x21, 0x01]);
+  const b = bytes.indexOf(0x42);
+  assert.deepEqual(bytes.slice(b - 3, b), [0x1d, 0x21, 0x00]);
+});
+
 test("cut can be disabled", () => {
   const bytes = [...buildEscPos({ lines: [], cut: false })];
   assert.notDeepEqual(bytes.slice(-4), [0x1d, 0x56, 0x42, 0x00]);

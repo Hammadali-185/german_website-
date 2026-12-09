@@ -118,6 +118,13 @@ describe("thermal receipt lines", () => {
     expect(block.every((line) => line.length <= 48 && !/\+$/.test(line.trimEnd()))).toBe(true);
   });
 
+  it("prints every line thick and the items and customer tall", () => {
+    const receipt = buildThermalReceipt(invoice, "ROLL_80");
+    expect(receipt.lines.every((line) => line.bold)).toBe(true);
+    expect(receipt.lines.find((line) => line.text.startsWith("2x Pizza Spezial"))?.tall).toBe(true);
+    expect(receipt.lines.find((line) => line.text === "Jörg Maßmann")?.tall).toBe(true);
+  });
+
   it("does not print the order number", () => {
     const text = buildThermalReceipt(invoice, "ROLL_80").lines.map((line) => line.text).join("\n");
     expect(text).not.toMatch(/^Bestellung /m);

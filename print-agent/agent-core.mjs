@@ -101,16 +101,16 @@ export async function printLocalTest(printerName, { widthChars = 48 } = {}) {
   const receipt = {
     cut: true,
     lines: [
-      { text: "Pizza Blitz", align: "center", bold: true, double: true },
+      { text: "Pizza Blitz", align: "center", double: true },
       { text: "Lokaler Testdruck", align: "center" },
       { text: rule },
       { text: `Drucker: ${printerName}`.slice(0, widthChars) },
       { text: `Zeit: ${new Date().toLocaleString("de-DE")}`.slice(0, widthChars) },
       { text: "1234567890".repeat(5).slice(0, widthChars) },
-      { text: "Umlaute: Ä Ö Ü ä ö ü ß" },
+      { text: "Umlaute: Ä Ö Ü ä ö ü ß", tall: true },
       { text: rule },
-      { text: "ESC/POS-Verbindung OK", align: "center", bold: true },
-    ],
+      { text: "ESC/POS-Verbindung OK", align: "center" },
+    ].map((line) => ({ ...line, bold: true })),
   };
   const jobId = await sendRaw(printerName, buildEscPos(receipt), "Pizza Blitz Testdruck");
   return watchSpoolerJob(printerName, jobId, 8000);
