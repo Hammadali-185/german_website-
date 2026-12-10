@@ -135,7 +135,9 @@ export function CartPanel({ onClose }: { onClose?: () => void }) {
         ) : null}
         <Link
           href="/checkout"
+          prefetch
           aria-disabled={lines.length === 0}
+          onClick={() => onClose?.()}
           className={`flex min-h-12 items-center justify-center bg-brand px-4 text-center text-sm font-semibold text-white ${lines.length === 0 ? "pointer-events-none opacity-40" : "hover:bg-brand-deep"}`}
         >
           Zur Kasse

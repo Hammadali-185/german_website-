@@ -33,10 +33,11 @@ export function SiteHeader({ restaurant }: { restaurant: Restaurant }) {
   const setCartOpen = useCart((state) => state.setOpen);
   const router = useRouter();
 
-  // The checkout page is ready before "Zur Kasse" is clicked.
+  // A phone has no hover, so the default prefetch never finishes the checkout page.
+  // Load the whole page as soon as the cart has items, and again when the cart opens.
   useEffect(() => {
-    if (count > 0) router.prefetch("/checkout");
-  }, [count, router]);
+    if (count > 0) router.prefetch("/checkout", { kind: "full" as never });
+  }, [count, cartOpen, router]);
 
   useEffect(() => {
     const update = () => {
