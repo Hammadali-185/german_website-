@@ -133,6 +133,12 @@ async function loadSiteFromDatabase(): Promise<SiteContent> {
   };
 }
 
+const getCachedRestaurant = unstable_cache(
+  async () => mapRestaurant(await getRestaurant()),
+  ["pb-restaurant"],
+  { revalidate: CATALOG_REVALIDATE_SECONDS, tags: ["catalog"] },
+);
+
 const getCachedSite = unstable_cache(
   async () => loadSiteFromDatabase(),
   ["pb-site-catalog"],
@@ -167,6 +173,24 @@ function logCatalogFailure(operation: string, error: unknown) {
     name: error instanceof Error ? error.name : "unknown",
     message,
   });
+}
+
+/** Header, footer and checkout only need the restaurant, not the whole menu. */
+export async function loadRestaurant(): Promise<Restaurant> {
+  try {
+    try {
+      return await getCachedRestaurant();
+    } catch (error) {
+      if (isMissingNextCache(error)) return mapRestaurant(await getRestaurant());
+      throw error;
+    }
+  } catch (error) {
+    logCatalogFailure("loadRestaurant", error);
+    if (error instanceof CatalogUnavailableError) throw error;
+    if (error instanceof HttpError) throw new CatalogUnavailableError(error.message);
+    const detail = error instanceof Error ? error.message : "Unbekannter Fehler";
+    throw new CatalogUnavailableError(`Restaurantdaten konnten nicht geladen werden (${detail}).`);
+  }
 }
 
 /** SSR catalog: Prisma/Neon only — no Express HTTP and no production file-* fallback. */

@@ -83,7 +83,7 @@ describe("thermal receipt lines", () => {
     expect(text).toContain("  Fon: 0176 1234567");
     expect(text).toMatch(/^Anweisungen\n {2}Bitte klingeln - 2\. Stock, Tür links$/m);
     expect(text).toMatch(/^Lieferadresse\n {2}Jörg Maßmann\n {2}Hauptstraße 2\n {2}76684 Östringen$/m);
-    expect(text).not.toContain("€");
+    expect(text).toContain("34,00€");
   });
 
   it("prints a Produkt / Nr / Preis / Summe table and right-aligned totals", () => {
@@ -92,13 +92,13 @@ describe("thermal receipt lines", () => {
     expect(header).toMatch(/^Produkt\s+Nr\s+Preis\s+Summe$/);
     expect(header).toHaveLength(48);
     const spaetzle = lines.findIndex((line) => line.startsWith("Spätzle-Pfanne"));
-    expect(lines[spaetzle]).toMatch(/^Spätzle-Pfanne\s+1 x\s+6,00$/);
+    expect(lines[spaetzle]).toMatch(/^Spätzle-Pfanne\s+1 x\s+6,00€$/);
     expect(lines[spaetzle]).toHaveLength(48);
-    expect(lines[spaetzle + 1]).toMatch(/^\s+6,00\s*$/);
-    expect(lines.find((line) => line.includes("Zwischensumme:"))).toMatch(/^\s+Zwischensumme:\s+34,00$/);
-    expect(lines.find((line) => line.includes("Gutschein"))).toMatch(/^\s+Gutschein \(BLITZ10\):\s+-2,20$/);
-    expect(lines.find((line) => line.includes("Liefergebühr:"))).toMatch(/2,50$/);
-    expect(lines.find((line) => line.includes("Summe:") && !line.includes("Zwischen"))).toMatch(/Summe:\s+34,30$/);
+    expect(lines[spaetzle + 1]).toMatch(/^\s+6,00€\s*$/);
+    expect(lines.find((line) => line.includes("Zwischensumme:"))).toMatch(/^\s+Zwischensumme:\s+34,00€$/);
+    expect(lines.find((line) => line.includes("Gutschein"))).toMatch(/^\s+Gutschein \(BLITZ10\):\s+-2,20€$/);
+    expect(lines.find((line) => line.includes("Liefergebühr:"))).toMatch(/2,50€$/);
+    expect(lines.find((line) => line.includes("Summe:") && !line.includes("Zwischen"))).toMatch(/Summe:\s+34,30€$/);
   });
 
   it("prints the size and each extra on its own line under the product, with the extra's price", () => {
@@ -133,14 +133,18 @@ describe("thermal receipt lines", () => {
     expect(text).not.toMatch(/\+ Preis/);
 
     const offer = lines.findIndex((line) => line.startsWith("Angebot 3"));
-    expect(lines[offer]).toMatch(/^Angebot 3\s+222\s+2 x\s+57,00$/);
-    expect(lines[offer + 1]).toMatch(/^\s+28,50\s*$/);
-    expect(text).toContain("   + 181-Grüner Salat\n   + 201-Gyrosteller mit gegrilltem\n     Putenfleisch");
+    expect(lines[offer]).toBe("Angebot 3");
+    expect(lines[offer + 1]).toMatch(/^ {3}\+ 181-Grüner Salat\s+222\s+2 x\s+57,00€$/);
+    expect(text).toContain("201-Gyrosteller");
+    expect(text).toContain("Putenfleisch");
 
     const salami = lines.findIndex((line) => line.startsWith("Pizza Salami"));
-    expect(lines[salami]).toMatch(/^Pizza Salami\s+102\s+1 x\s+12,80$/);
-    expect(lines[salami + 1]).toMatch(/^Klein ca\.28cm\s+9,00\s*$/);
-    expect(lines.slice(salami + 2, salami + 5)).toEqual(["   + Hackfleisch 1,00", "   + Milde Peperoni mit 0,80", "   + Käserandfüllung 2,00"]);
+    expect(lines[salami]).toBe("Pizza Salami");
+    expect(lines[salami + 1]).toBe("Klein ( ca.28cm )");
+    expect(lines[salami + 2]).toMatch(/^ {3}\+ Hackfleisch 1,00€\s+102\s+1 x\s+12,80€$/);
+    expect(text).toContain("+ Milde Peperoni mit");
+    expect(text).toContain("0,80€");
+    expect(text).toContain("   + Käserandfüllung 2,00€");
   });
 
   it("drops 'Preis' from invoice text when the order items are not available", () => {
@@ -187,9 +191,9 @@ describe("thermal receipt lines", () => {
   });
 
   it("formats money and text for the printer code page", () => {
-    expect(money(123456)).toBe("1.234,56");
-    expect(money(-220)).toBe("-2,20");
-    expect(toPrinterText("5 € – „gut“ × 2 …")).toBe('5 EUR - "gut" x 2 ...');
+    expect(money(123456)).toBe("1.234,56€");
+    expect(money(-220)).toBe("-2,20€");
+    expect(toPrinterText("5 € – „gut“ × 2 …")).toBe('5 € - "gut" x 2 ...');
     expect(toPrinterText("Äpfel 🍕")).toBe("Äpfel ?");
     expect(wrapText("a".repeat(70), 32)).toEqual(["a".repeat(32), "a".repeat(32), "a".repeat(6)]);
     expect(columns("Zwischensumme", "34,00", 32)[0]).toBe(`Zwischensumme${" ".repeat(14)}34,00`);

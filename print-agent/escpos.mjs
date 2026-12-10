@@ -8,8 +8,10 @@ const GS = 0x1d;
 const FS = 0x1c;
 const LF = 0x0a;
 
-/** ESC t 2 selects PC850 (Multilingual Latin I), which contains all German letters. */
-export const CODE_PAGE_PC850 = 2;
+/**
+ * ESC t 19 selects PC858: the same German letters as PC850, plus the euro sign at 0xD5.
+ */
+export const CODE_PAGE_PC850 = 19;
 
 const PC850 = new Map(
   Object.entries({
@@ -20,13 +22,13 @@ const PC850 = new Map(
     Á: 0xb5, Â: 0xb6, À: 0xb7, "©": 0xb8, ã: 0xc6, Ã: 0xc7, Ê: 0xd2, Ë: 0xd3, È: 0xd4, Í: 0xd6, Î: 0xd7, Ï: 0xd8,
     Ó: 0xe0, ß: 0xe1, Ô: 0xe2, Ò: 0xe3, õ: 0xe4, Õ: 0xe5, µ: 0xe6, Ú: 0xe9, Û: 0xea, Ù: 0xeb, ý: 0xec, Ý: 0xed,
     "´": 0xef, "±": 0xf1, "¾": 0xf3, "§": 0xf5, "÷": 0xf6, "°": 0xf8, "·": 0xfa, "¹": 0xfb, "³": 0xfc, "²": 0xfd,
-    "\u00a0": 0x20,
+    "\u00a0": 0x20, "€": 0xd5,
   }),
 );
 
 export function encodePc850(text) {
   const bytes = [];
-  for (const char of String(text).normalize("NFC").replace(/€/g, "EUR")) {
+  for (const char of String(text).normalize("NFC")) {
     const code = char.codePointAt(0) ?? 0x3f;
     if (code >= 0x20 && code < 0x7f) bytes.push(code);
     else bytes.push(PC850.get(char) ?? 0x3f);

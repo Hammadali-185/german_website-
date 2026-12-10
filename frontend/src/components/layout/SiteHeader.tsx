@@ -6,7 +6,7 @@ import { formatEuro } from "@/lib/format";
 import type { Restaurant } from "@/types/catalog";
 import { Menu, ShoppingBag, UserRound, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { priceCartLine, useCart } from "@/store/cart";
 
@@ -31,6 +31,12 @@ export function SiteHeader({ restaurant }: { restaurant: Restaurant }) {
   const [cartReady, setCartReady] = useState(false);
   const cartOpen = useCart((state) => state.isOpen);
   const setCartOpen = useCart((state) => state.setOpen);
+  const router = useRouter();
+
+  // The checkout page is ready before "Zur Kasse" is clicked.
+  useEffect(() => {
+    if (count > 0) router.prefetch("/checkout");
+  }, [count, router]);
 
   useEffect(() => {
     const update = () => {

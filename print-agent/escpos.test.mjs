@@ -5,13 +5,13 @@ import { buildEscPos, encodePc850 } from "./escpos.mjs";
 test("German characters map to code page PC850", () => {
   assert.deepEqual(encodePc850("ÄÖÜäöüß"), [0x8e, 0x99, 0x9a, 0x84, 0x94, 0x81, 0xe1]);
   assert.deepEqual(encodePc850("A1 "), [0x41, 0x31, 0x20]);
-  assert.deepEqual(encodePc850("5€"), [0x35, 0x45, 0x55, 0x52]);
+  assert.deepEqual(encodePc850("5€"), [0x35, 0xd5]);
   assert.deepEqual(encodePc850("🍕"), [0x3f]);
 });
 
 test("receipt starts with init, Chinese mode off, PC850 and ends with feed and cut", () => {
   const bytes = [...buildEscPos({ lines: [{ text: "Käse", bold: true, align: "center", double: true }], cut: true })];
-  assert.deepEqual(bytes.slice(0, 7), [0x1b, 0x40, 0x1c, 0x2e, 0x1b, 0x74, 2]);
+  assert.deepEqual(bytes.slice(0, 7), [0x1b, 0x40, 0x1c, 0x2e, 0x1b, 0x74, 19]);
   const text = [0x4b, 0x84, 0x73, 0x65, 0x0a];
   const at = bytes.findIndex((_, index) => text.every((value, offset) => bytes[index + offset] === value));
   assert.ok(at > 0, "line text with LF present");
