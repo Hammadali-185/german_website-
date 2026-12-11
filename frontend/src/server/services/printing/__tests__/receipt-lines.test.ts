@@ -76,11 +76,13 @@ describe("thermal receipt lines", () => {
     expect(text).toContain("Tel. 07253 26560");
     expect(text).toContain("LIEFERUNG");
     expect(text).toMatch(/^Auftragsdaten$/m);
-    expect(text).toContain("  Rechnung: RE-2026-0042");
-    expect(text).toContain("  Zahlart: Bar");
-    expect(text).toContain("  Status: Unbezahlt");
-    expect(text).toContain("  E-Mail: joerg@example.com");
-    expect(text).toContain("  Fon: 0176 1234567");
+    expect(text).not.toMatch(/Rechnung/);
+    expect(text).toMatch(/Zeit: 08\.12\.2026\s+E-Mail/);
+    expect(text).toMatch(/19:05\s+joerg@example\.com/);
+    expect(text).toMatch(/Zahlart: Bar\s+Fon: 0176 1234567/);
+    const zahlart = buildThermalReceipt(invoice, "ROLL_80").lines.find((line) => line.text.includes("Zahlart:"));
+    expect(zahlart?.parts?.find((part) => part.text === "Bar")?.bold).toBe(true);
+    expect(zahlart?.parts?.find((part) => part.text.startsWith("Zahlart:"))?.bold).toBeUndefined();
     expect(text).toMatch(/^Anweisungen\n {2}Bitte klingeln - 2\. Stock, Tür links$/m);
     expect(text).toMatch(/^Lieferadresse\n {2}Jörg Maßmann\n {2}Hauptstraße 2\n {2}76684 Östringen$/m);
     expect(text).toContain("34,00€");
@@ -171,7 +173,7 @@ describe("thermal receipt lines", () => {
     const text = buildThermalReceipt(invoice, "ROLL_80").lines.map((line) => line.text).join("\n");
     expect(text).not.toMatch(/^Bestellung /m);
     expect(text).not.toMatch(/PB-?0*42\b/);
-    expect(text).toContain("RE-2026-0042");
+    expect(text).not.toContain("RE-2026-0042");
   });
 
   it("omits delivery address and fee for pickup", () => {

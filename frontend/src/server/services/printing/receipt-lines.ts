@@ -6,8 +6,10 @@ export type ReceiptLine = {
   align?: "left" | "center" | "right";
   bold?: boolean;
   double?: boolean;
-  /** Double height, normal width: easier to read without halving the columns. */
+  /** Taller than normal, normal width: easier to read without halving the columns. */
   tall?: boolean;
+  /** When set, the printer bolds only these pieces. `text` is their joined value. */
+  parts?: Array<{ text: string; bold?: boolean }>;
 };
 
 export type ReceiptPayload = {
@@ -99,16 +101,61 @@ export function money(cents: number) {
 }
 
 function berlinDateTime(iso: string) {
+  const parts = berlinParts(iso);
+  return [parts.date, parts.time].filter(Boolean).join(", ");
+}
+
+function berlinParts(iso: string) {
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("de-DE", {
-    timeZone: "Europe/Berlin",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  if (Number.isNaN(date.getTime())) return { date: "", time: "" };
+  const timeZone = "Europe/Berlin";
+  return {
+    date: new Intl.DateTimeFormat("de-DE", { timeZone, day: "2-digit", month: "2-digit", year: "numeric" }).format(date),
+    time: new Intl.DateTimeFormat("de-DE", { timeZone, hour: "2-digit", minute: "2-digit" }).format(date),
+  };
+}
+
+/**
+ * Auftragsdaten in two columns, so it does not spend a line on every field.
+ * Zeit and the clock sit on the left, E-Mail and the address on the right, then Zahlart beside Fon.
+ */
+function orderDataLines(invoice: InvoiceView, width: number): ReceiptLine[] {
+  const customer = invoice.customerJson ?? {};
+  const when = berlinParts(invoice.issuedAt);
+  const email = (customer.email || invoice.customerEmail || "").trim();
+  const phone = customer.phone?.trim() ?? "";
+  const method = toPrinterText(methodLabel[invoice.paymentMethod] ?? invoice.paymentMethod);
+  const gap = width >= 40 ? 2 : 1;
+  const leftWidth = width >= 40 ? 18 : 16;
+  const rightWidth = width - gap - leftWidth;
+  const emailLines = email ? wrapText(email, rightWidth) : [];
+  const fonLines = phone ? wrapText(`Fon: ${phone}`, rightWidth) : [];
+
+  const side = (left: string, right: string): ReceiptLine => ({
+    text: `${toPrinterText(left).padEnd(leftWidth)}${" ".repeat(gap)}${toPrinterText(right)}`.trimEnd(),
+  });
+
+  const label = "Zahlart: ";
+  const fon = fonLines[0] ?? "";
+  const pad = Math.max(gap, leftWidth - (label.length + method.length) + gap);
+  const zahlart: ReceiptLine = {
+    text: `${label}${method}${" ".repeat(pad)}${fon}`.trimEnd(),
+    parts: [
+      { text: label },
+      { text: method, bold: true },
+      { text: `${" ".repeat(pad)}${fon}` },
+    ],
+  };
+
+  return [
+    { text: "" },
+    { text: "Auftragsdaten", bold: true },
+    side(`Zeit: ${when.date}`, "E-Mail"),
+    side(when.time, emailLines[0] ?? ""),
+    ...emailLines.slice(1).map((line) => side("", line)),
+    zahlart,
+    ...fonLines.slice(1).map((line) => side("", line)),
+  ];
 }
 
 function rule(width: number): ReceiptLine {
@@ -328,17 +375,7 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper, i
   header.push(rule(width));
   header.push(...plain(delivery ? "LIEFERUNG" : "ABHOLUNG", width, { double: true }));
 
-  const email = (customer.email || invoice.customerEmail || "").trim();
-  body.push(
-    ...section("Auftragsdaten", width, [
-      `Zeit: ${berlinDateTime(invoice.issuedAt)}`,
-      `Rechnung: ${invoice.number}`,
-      `Zahlart: ${methodLabel[invoice.paymentMethod] ?? invoice.paymentMethod}`,
-      `Status: ${paymentLabel[invoice.paymentStatus] ?? invoice.paymentStatus}`,
-      ...(email ? [`E-Mail: ${email}`] : []),
-      ...(customer.phone ? [`Fon: ${customer.phone}`] : []),
-    ]),
-  );
+  body.push(...orderDataLines(invoice, width));
 
   const notes = customer.notes?.trim();
   body.push(...section("Anweisungen", width, notes ? notes.split(/\r?\n/).filter((part) => part.trim()) : []));

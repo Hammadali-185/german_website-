@@ -36,15 +36,15 @@ export function encodePc850(text) {
   return bytes;
 }
 
-/** GS ! size byte: double = 2x width and height, tall = 2x height only (column count unchanged). */
+/** GS ! size byte: double = 2x width and height, tall = 3x height only (one step up, columns unchanged). */
 function sizeByte(line) {
   if (line.double) return 0x11;
-  if (line.tall) return 0x01;
+  if (line.tall) return 0x02;
   return 0x00;
 }
 
 /**
- * @param {{ lines: Array<{ text: string, align?: "left"|"center"|"right", bold?: boolean, double?: boolean, tall?: boolean }>, cut?: boolean }} receipt
+ * @param {{ lines: Array<{ text: string, align?: "left"|"center"|"right", bold?: boolean, double?: boolean, tall?: boolean, parts?: Array<{ text: string, bold?: boolean }> }>, cut?: boolean }} receipt
  */
 export function buildEscPos(receipt, { codePage = CODE_PAGE_PC850, feedLines = 4 } = {}) {
   const out = [
@@ -57,9 +57,17 @@ export function buildEscPos(receipt, { codePage = CODE_PAGE_PC850, feedLines = 4
   for (const line of receipt.lines ?? []) {
     const align = line.align === "center" ? 1 : line.align === "right" ? 2 : 0;
     out.push(ESC, 0x61, align);
-    out.push(ESC, 0x45, line.bold ? 1 : 0);
     out.push(GS, 0x21, sizeByte(line));
-    out.push(...encodePc850(line.text ?? ""), LF);
+    if (line.parts?.length) {
+      for (const part of line.parts) {
+        out.push(ESC, 0x45, part.bold ? 1 : 0);
+        out.push(...encodePc850(part.text ?? ""));
+      }
+    } else {
+      out.push(ESC, 0x45, line.bold ? 1 : 0);
+      out.push(...encodePc850(line.text ?? ""));
+    }
+    out.push(LF);
   }
   out.push(ESC, 0x45, 0, ESC, 0x47, 0, GS, 0x21, 0, ESC, 0x61, 0);
   out.push(ESC, 0x64, feedLines);
