@@ -97,6 +97,14 @@ function berlinTime(value: string) {
   return new Date(value).toLocaleString("de-DE", { timeZone: "Europe/Berlin" });
 }
 
+function BinIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13M10 11v6M14 11v6" />
+    </svg>
+  );
+}
+
 function isFresh(order: DeskOrder, freshIds: string[]) {
   return order.status === "PENDING" && (freshIds.includes(order.id) || Date.now() - new Date(order.createdAt).getTime() < 15 * 60 * 1000);
 }
@@ -117,6 +125,8 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
   const detailRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const [deleting, setDeleting] = useState<string | null>(null);
 
   function resetPage() {
     setPage(1);
@@ -142,7 +152,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
       .catch((caught) => { if (!cancelled) setError(caught instanceof Error ? caught.message : "Die Liste konnte nicht geladen werden."); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [mode, q, status, fulfillment, from, to, sort, queue, page, refreshKey]);
+  }, [mode, q, status, fulfillment, from, to, sort, queue, page, refreshKey, revision]);
 
   useEffect(() => {
     if (!selectedId) { setSelected(null); setDetailError(""); return; }
@@ -195,6 +205,44 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
     }
   }
 
+  async function removeOrder(order: DeskOrder) {
+    if (deleting) return;
+    if (!window.confirm(`Bestellung ${order.orderCode} unwiderruflich löschen? Sie wird auch aus der Datenbank entfernt.`)) return;
+    setDeleting(order.id);
+    setError("");
+    try {
+      await api(`/api/admin/orders/${order.id}`, { method: "DELETE" });
+      if (selectedId === order.id) {
+        setSelectedId(null);
+        setSelected(null);
+      }
+      if ((data?.items.length ?? 0) <= 1 && page > 1) setPage((value) => value - 1);
+      setRevision((value) => value + 1);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Die Bestellung wurde nicht gelöscht.");
+    } finally {
+      setDeleting(null);
+    }
+  }
+
+  async function removeAllOrders() {
+    if (deleting || !data?.total) return;
+    if (!window.confirm("Alle Bestellungen unwiderruflich aus der Datenbank löschen? Das betrifft jede Bestellung, nicht nur diese Seite.")) return;
+    setDeleting("all");
+    setError("");
+    try {
+      await api("/api/admin/orders", { method: "DELETE" });
+      setSelectedId(null);
+      setSelected(null);
+      if (page !== 1) setPage(1);
+      setRevision((value) => value + 1);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Die Bestellungen wurden nicht gelöscht.");
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   async function failPaypal(id: string) {
     setError("");
     try {
@@ -238,6 +286,17 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
             <option value="oldest">Älteste</option>
           </select>
         </label>
+        {mode === "orders" ? (
+          <button
+            type="button"
+            onClick={removeAllOrders}
+            disabled={!data?.total || deleting !== null}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#C8102E] px-3 text-sm text-white disabled:opacity-40"
+          >
+            <BinIcon />
+            {deleting === "all" ? "Wird gelöscht…" : "Alle löschen"}
+          </button>
+        ) : null}
       </div>
       {mode === "deliveries" && data?.stats ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -272,7 +331,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-neutral-200 text-neutral-500">
               <tr>
-                <th className="p-3">Bestellung</th><th>Kunde</th><th>{mode === "deliveries" ? "Adresse" : "Art"}</th><th>Zeit</th><th>Status</th><th>Summe</th>
+                <th className="p-3">Bestellung</th><th>Kunde</th><th>{mode === "deliveries" ? "Adresse" : "Art"}</th><th>Zeit</th><th>Status</th><th>Summe</th>{mode === "orders" ? <th className="w-12 p-3"><span className="sr-only">Löschen</span></th> : null}
               </tr>
             </thead>
             <tbody>
@@ -284,6 +343,22 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
                   <td>{berlinTime(order.createdAt)}</td>
                   <td>{statusLabel(order.status, order.fulfillment)}</td>
                   <td>{formatEuro(order.totalCents)}</td>
+                  {mode === "orders" ? (
+                    <td className="p-3">
+                      <button
+                        type="button"
+                        aria-label={`Bestellung ${order.orderCode} löschen`}
+                        disabled={deleting !== null}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void removeOrder(order);
+                        }}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#C8102E] hover:bg-[#C8102E]/10 disabled:opacity-40"
+                      >
+                        <BinIcon />
+                      </button>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>

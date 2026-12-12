@@ -3,7 +3,7 @@ import { prisma } from "@/server/db/prisma";
 import { HttpError } from "@/server/utils/http";
 import { listAdminNotifications, markAdminNotificationsRead } from "@/server/services/orders/notifications.service";
 import { markPaypalPaymentFailed, verifyPaypalPayment, withPaypalPresentation } from "@/server/services/payments/paypal-manual.service";
-import { collectCashPayment, presentOrder, updateOrderStatus } from "@/server/services/orders/orders.service";
+import { collectCashPayment, deleteAdminOrders, deleteAllAdminOrders, presentOrder, updateOrderStatus } from "@/server/services/orders/orders.service";
 import { getAnalytics } from "@/server/services/admin/analytics.service";
 import { couponRedemptions, deleteUnusedCoupon, listCoupons, normalizeCouponCode, rethrowCouponWrite } from "@/server/services/admin/coupons.service";
 import { getAdminOrder, listAdminOrders, listDeliveries, type DeliveryQueue } from "@/server/services/admin/order-query";
@@ -288,27 +288,23 @@ export async function handleAdminRequest(input: {
   }
   if (method === "DELETE" && join === "orders/qa") {
     // Cleanup only isolated QA audit orders created during testing.
-    const deleted = await prisma.$transaction(async (tx) => {
-      const qaOrders = await tx.order.findMany({
-        where: {
-          OR: [{ notes: { startsWith: "[PB-QA]" } }, { idempotencyKey: { startsWith: "pb-qa-" } }],
-        },
-        select: { id: true },
-      });
-      const ids = qaOrders.map((order) => order.id);
-      if (!ids.length) return { count: 0 };
-      await tx.invoiceEvent.deleteMany({ where: { invoice: { orderId: { in: ids } } } });
-      await tx.invoiceItem.deleteMany({ where: { invoice: { orderId: { in: ids } } } });
-      await tx.invoice.deleteMany({ where: { orderId: { in: ids } } });
-      await tx.notification.deleteMany({ where: { orderId: { in: ids } } });
-      await tx.orderStatusEvent.deleteMany({ where: { orderId: { in: ids } } });
-      await tx.orderItem.deleteMany({ where: { orderId: { in: ids } } });
-      await tx.payment.deleteMany({ where: { orderId: { in: ids } } });
-      await tx.couponRedemption.deleteMany({ where: { orderId: { in: ids } } }).catch(() => undefined);
-      const result = await tx.order.deleteMany({ where: { id: { in: ids } } });
-      return { count: result.count };
+    const qaOrders = await prisma.order.findMany({
+      where: {
+        OR: [{ notes: { startsWith: "[PB-QA]" } }, { idempotencyKey: { startsWith: "pb-qa-" } }],
+      },
+      select: { id: true },
     });
-    return { body: { ok: true, deleted: deleted.count } };
+    const deleted = await deleteAdminOrders(qaOrders.map((order) => order.id));
+    return { body: { ok: true, deleted: deleted.deleted } };
+  }
+  if (method === "DELETE" && join === "orders") {
+    const deleted = await deleteAllAdminOrders();
+    return { body: { ok: true, deleted: deleted.deleted } };
+  }
+  if (method === "DELETE" && path[0] === "orders" && path.length === 2) {
+    const deleted = await deleteAdminOrders([path[1]!]);
+    if (!deleted.deleted) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
+    return { body: { ok: true, deleted: deleted.deleted } };
   }
   if (method === "POST" && path[0] === "orders" && path[2] === "paypal" && path[3] === "verify") {
     z.object({ verified: z.literal(true) }).parse(body);

@@ -510,6 +510,37 @@ async function settleInvoice(orderId: string, status: OrderStatus) {
   await syncInvoicePayment(orderId);
 }
 
+/** Removes orders and the invoices, payments, and print rows that would otherwise block the delete. */
+export async function deleteAdminOrders(ids: string[]) {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return { deleted: 0 };
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.order.findMany({ where: { id: { in: unique } }, select: { id: true } });
+    const found = existing.map((order) => order.id);
+    if (!found.length) return { deleted: 0 };
+    await tx.printJob.deleteMany({
+      where: { OR: [{ orderId: { in: found } }, { invoice: { orderId: { in: found } } }] },
+    });
+    await tx.invoiceEvent.deleteMany({ where: { invoice: { orderId: { in: found } } } });
+    await tx.invoiceItem.deleteMany({ where: { invoice: { orderId: { in: found } } } });
+    await tx.invoice.deleteMany({ where: { orderId: { in: found } } });
+    await tx.notification.deleteMany({ where: { orderId: { in: found } } });
+    await tx.orderStatusEvent.deleteMany({ where: { orderId: { in: found } } });
+    await tx.orderItem.deleteMany({ where: { orderId: { in: found } } });
+    await tx.paymentEvent.deleteMany({ where: { payment: { orderId: { in: found } } } });
+    await tx.payment.deleteMany({ where: { orderId: { in: found } } });
+    await tx.couponRedemption.deleteMany({ where: { orderId: { in: found } } });
+    await tx.printIntent.deleteMany({ where: { orderId: { in: found } } });
+    const result = await tx.order.deleteMany({ where: { id: { in: found } } });
+    return { deleted: result.count };
+  }, { timeout: 60_000 });
+}
+
+export async function deleteAllAdminOrders() {
+  const orders = await prisma.order.findMany({ select: { id: true } });
+  return deleteAdminOrders(orders.map((order) => order.id));
+}
+
 export async function getOwnOrder(userId: string, orderId: string) {
   const order = await prisma.order.findFirst({
     where: { id: orderId, userId },
