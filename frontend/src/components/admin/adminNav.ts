@@ -11,6 +11,7 @@ import {
   MapPinned,
   Package,
   Percent,
+  Phone,
   Printer,
   Receipt,
   Settings,
@@ -40,7 +41,9 @@ export type AdminSection =
   | "extensions-payments"
   | "system-settings"
   | "system-contact"
-  | "reports";
+  | "reports"
+  | "phone-orders"
+  | "archive";
 
 export type AdminNavItem = {
   id: AdminSection;
@@ -73,6 +76,7 @@ export const adminNavGroups: AdminNavGroup[] = [
     label: "Verkäufe",
     items: [
       { id: "sales-orders", label: "Aufträge", icon: ShoppingBag },
+      { id: "phone-orders", label: "Telefonbestellungen", icon: Phone },
       { id: "invoices", label: "Rechnungen", icon: Receipt },
       { id: "printing", label: "Drucker", icon: Printer },
       { id: "sales-deliveries", label: "Lieferungen", icon: Truck },

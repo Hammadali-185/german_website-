@@ -1,9 +1,10 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadBackendEnv } from "../../../__tests__/load-backend-env";
 
 loadBackendEnv();
 
 const { prisma } = await import("@/server/db/prisma");
+const { ensureOrderArchiveStorage } = await import("../order-archive-schema");
 const { deleteAdminOrders } = await import("../orders.service");
 const { issueInvoiceForOrder } = await import("../../invoices/invoice.service");
 
@@ -45,6 +46,10 @@ async function makeOrder(label: string) {
 }
 
 describe("deleteAdminOrders", () => {
+  beforeAll(async () => {
+    await ensureOrderArchiveStorage();
+  });
+
   afterAll(async () => {
     if (createdOrderIds.length) {
       await prisma.printJob.deleteMany({ where: { orderId: { in: createdOrderIds } } });

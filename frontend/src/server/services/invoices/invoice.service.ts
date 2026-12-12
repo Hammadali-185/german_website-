@@ -1,4 +1,5 @@
 import { Prisma, type InvoiceKind, type PaymentStatus } from "@prisma/client";
+import { publicShopName } from "@/lib/shop-name";
 import { prisma } from "@/server/db/prisma";
 import { HttpError } from "@/server/utils/http";
 import { ensureInvoiceStorage } from "./invoice-schema";
@@ -65,8 +66,8 @@ async function businessSnapshot(tx: Prisma.TransactionClient) {
   const pick = (configured: string | null | undefined, fallback: string | null | undefined) =>
     (configured ?? "").trim() || (fallback ?? "").trim();
   return {
-    legalName: pick(settings?.legalName, restaurant?.legalName),
-    tradeName: pick(settings?.tradeName, restaurant?.tradeName || restaurant?.publicName),
+    legalName: publicShopName(pick(settings?.legalName, restaurant?.legalName)),
+    tradeName: publicShopName(pick(settings?.tradeName, restaurant?.tradeName || restaurant?.publicName)),
     street: pick(settings?.street, restaurant?.street),
     postalCode: pick(settings?.postalCode, restaurant?.postalCode),
     city: pick(settings?.city, restaurant?.city),
@@ -399,7 +400,21 @@ export async function getInvoiceSettings() {
   const restaurant = await prisma.restaurant.findFirst({
     select: { legalName: true, tradeName: true, publicName: true, street: true, postalCode: true, city: true, country: true, phone: true, email: true, logo: true },
   });
-  return { settings, restaurantDefaults: restaurant };
+  return {
+    settings: {
+      ...settings,
+      legalName: publicShopName(settings.legalName),
+      tradeName: publicShopName(settings.tradeName),
+    },
+    restaurantDefaults: restaurant
+      ? {
+          ...restaurant,
+          legalName: publicShopName(restaurant.legalName),
+          tradeName: publicShopName(restaurant.tradeName),
+          publicName: publicShopName(restaurant.publicName),
+        }
+      : restaurant,
+  };
 }
 
 export async function updateInvoiceSettings(input: {
@@ -427,7 +442,15 @@ export async function updateInvoiceSettings(input: {
   const prefix = input.prefix.replace(/[^A-Za-z0-9-]/g, "").slice(0, 12) || "RE";
   return prisma.invoiceSettings.update({
     where: { id: current.id },
-    data: { ...input, prefix, email: input.email.trim(), vatId: input.vatId.trim(), taxNumber: input.taxNumber.trim() },
+    data: {
+      ...input,
+      legalName: publicShopName(input.legalName),
+      tradeName: publicShopName(input.tradeName),
+      prefix,
+      email: input.email.trim(),
+      vatId: input.vatId.trim(),
+      taxNumber: input.taxNumber.trim(),
+    },
     select: settingsSelect,
   });
 }

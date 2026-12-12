@@ -1,4 +1,5 @@
 import type { InvoiceView } from "@/components/admin/InvoiceDocument";
+import { publicShopName } from "@/lib/shop-name";
 
 /** One printable line for an ESC/POS thermal printer. Text is already wrapped to the column width. */
 export type ReceiptLine = {
@@ -8,8 +9,10 @@ export type ReceiptLine = {
   double?: boolean;
   /** Taller than normal, normal width: easier to read without halving the columns. */
   tall?: boolean;
+  /** Printed twice on the same spot so the strokes are heavier than normal bold. */
+  heavy?: boolean;
   /** When set, the printer bolds only these pieces. `text` is their joined value. */
-  parts?: Array<{ text: string; bold?: boolean }>;
+  parts?: Array<{ text: string; bold?: boolean; heavy?: boolean }>;
 };
 
 export type ReceiptPayload = {
@@ -142,14 +145,14 @@ function orderDataLines(invoice: InvoiceView, width: number): ReceiptLine[] {
     text: `${label}${method}${" ".repeat(pad)}${fon}`.trimEnd(),
     parts: [
       { text: label },
-      { text: method, bold: true },
+      { text: method, bold: true, heavy: true },
       { text: `${" ".repeat(pad)}${fon}` },
     ],
   };
 
   return [
     { text: "" },
-    { text: "Auftragsdaten", bold: true },
+    { text: "Auftragsdaten", bold: true, heavy: true },
     side(`Zeit: ${when.date}`, "E-Mail"),
     side(when.time, emailLines[0] ?? ""),
     ...emailLines.slice(1).map((line) => side("", line)),
@@ -209,6 +212,12 @@ function discountNote(percent: number | null | undefined, originalUnitPriceCents
   return percent && percent > 0 && originalUnitPriceCents ? `${percent} % Rabatt, statt ${money(originalUnitPriceCents)}` : "";
 }
 
+function itemNote(value: unknown) {
+  if (!value || typeof value !== "object" || !("note" in value)) return "";
+  const note = (value as { note?: unknown }).note;
+  return typeof note === "string" ? note.trim() : "";
+}
+
 /** Structured row from the ordered item. Prices and quantity come from the invoice snapshot. */
 export function receiptItemFromOrderItem(
   orderItem: {
@@ -229,7 +238,7 @@ export function receiptItemFromOrderItem(
     name: orderItem.productName.trim(),
     size: size.length === 2 ? `${size[0]} ( ${size[1]} )` : (size[0] ?? ""),
     addOns: addOnsFromCustomization(orderItem.customizationJson),
-    note: discountNote(orderItem.discountPercent, orderItem.originalUnitPriceCents),
+    note: [discountNote(orderItem.discountPercent, orderItem.originalUnitPriceCents), itemNote(orderItem.customizationJson)].filter(Boolean).join(" · "),
     quantity: invoiceItem.quantity,
     unitPriceCents: invoiceItem.unitPriceCents,
     lineTotalCents: invoiceItem.lineTotalCents,
@@ -366,7 +375,8 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper, i
   const header: ReceiptLine[] = [];
   const body: ReceiptLine[] = [];
 
-  header.push(...plain(business.tradeName || business.legalName || "Pizza Blitz", width, { align: "center", bold: true, double: true }));
+  const shop = publicShopName(business.tradeName) || publicShopName(business.legalName) || "Pizza Blitz";
+  header.push(...plain(shop, width, { align: "center", bold: true, double: true }));
   if (business.street) header.push(...plain(business.street, width, { align: "center" }));
   const place = [business.postalCode, business.city].filter(Boolean).join(" ");
   if (place) header.push(...plain(place, width, { align: "center" }));

@@ -1,4 +1,5 @@
 import { formatEuro, formatGermanDate } from "@/lib/format";
+import { publicShopName } from "@/lib/shop-name";
 import { orderCode } from "@pizzablitz/shared";
 
 export type InvoiceView = {
@@ -52,8 +53,8 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceView }) {
       <header className="flex items-start justify-between gap-6 border-b border-forest/10 pb-4">
         <div>
           {business.logoUrl ? <img src={business.logoUrl} alt="" className="mb-3 h-12 w-auto object-contain" /> : null}
-          <p className="text-lg font-semibold">{business.tradeName || business.legalName || "Restaurant"}</p>
-          {business.legalName && business.legalName !== business.tradeName ? <p className="text-sm">{business.legalName}</p> : null}
+          <p className="text-lg font-semibold">{publicShopName(business.tradeName) || publicShopName(business.legalName) || "Restaurant"}</p>
+          {business.legalName && publicShopName(business.legalName) !== publicShopName(business.tradeName) ? <p className="text-sm">{publicShopName(business.legalName)}</p> : null}
           <p className="text-sm">{business.street}</p>
           <p className="text-sm">{[business.postalCode, business.city].filter(Boolean).join(" ")}</p>
           <p className="text-sm">{[business.phone, business.email].filter(Boolean).join(" · ")}</p>

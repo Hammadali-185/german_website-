@@ -462,7 +462,7 @@ async function main() {
 
   const restaurant = {
     legalName: "Snober Einzelunternehmen",
-    tradeName: "Toni's Pizzablitz Östringen",
+    tradeName: "Pizzablitz Östringen",
     publicName: "Pizza Blitz",
     ownerName: "Uzair Ahmad",
     street: "Kuhngasse 1",

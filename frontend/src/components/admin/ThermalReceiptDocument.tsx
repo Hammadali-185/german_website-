@@ -20,12 +20,16 @@ export function ThermalReceiptDocument({
       {receipt.lines.map((line, index) => (
         <div
           key={index}
-          className={["line", line.double ? "double" : line.tall ? "tall" : "", !line.parts?.length && line.bold ? "bold" : ""].join(" ")}
+          className={["line", line.double ? "double" : line.tall ? "tall" : "", !line.parts?.length && line.bold ? "bold" : "", !line.parts?.length && line.heavy ? "heavy" : ""].filter(Boolean).join(" ")}
           style={{ textAlign: line.align ?? "left" }}
         >
           {line.parts?.length
             ? line.parts.map((part, partIndex) =>
-                part.bold ? <strong key={partIndex}>{part.text}</strong> : <span key={partIndex}>{part.text}</span>,
+                part.bold || part.heavy ? (
+                  <strong key={partIndex} className={part.heavy ? "heavy" : undefined}>{part.text}</strong>
+                ) : (
+                  <span key={partIndex}>{part.text}</span>
+                ),
               )
             : line.text || "\u00a0"}
         </div>

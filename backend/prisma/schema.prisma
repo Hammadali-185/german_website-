@@ -44,6 +44,12 @@ enum PaymentStatus {
   FAILED
 }
 
+enum OrderSource {
+  WEBSITE
+  PHONE
+  WALK_IN
+}
+
 enum CouponType {
   PERCENT
   FIXED
@@ -81,6 +87,9 @@ model User {
   notifications Notification[]
   realtimeTickets RealtimeTicket[]
   verifiedPayments Payment[] @relation("PaymentVerifiedBy")
+  directoryProfile Customer?
+  archivedOrders Order[] @relation("OrderArchivedBy")
+  archiveSessions ArchiveSession[]
 }
 
 model Session {
@@ -282,14 +291,84 @@ model Promotion {
   minimumOrderCents   Int?
 }
 
+/// Reusable shop directory. Separate from login accounts so phone orders do not need a password.
+model Customer {
+  id         String            @id @default(cuid())
+  firstName  String
+  lastName   String
+  phone      String            @default("")
+  phoneKey   String?           @unique
+  email      String            @default("")
+  emailKey   String            @default("")
+  userId     String?           @unique
+  user       User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  addresses  CustomerAddress[]
+  orders     Order[]
+
+  @@index([emailKey])
+  @@index([lastName, firstName])
+}
+
+model CustomerAddress {
+  id          String   @id @default(cuid())
+  customerId  String
+  customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  street      String
+  houseNumber String   @default("")
+  postalCode  String   @default("")
+  city        String   @default("")
+  extra       String   @default("")
+  latitude    Float?
+  longitude   Float?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([customerId])
+  @@index([postalCode])
+  @@index([street])
+}
+
+model ArchiveSession {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId, expiresAt])
+}
+
+model ArchiveAudit {
+  id                String   @id @default(cuid())
+  action            String
+  actorUserId       String?
+  orderId           String?
+  orderPublicNumber Int?
+  detail            String   @default("")
+  createdAt         DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([orderId])
+}
+
 model Order {
   id                 String          @id @default(cuid())
   publicNumber       Int             @unique @default(autoincrement())
   trackingTokenHash  String?         @unique
   userId             String?
   user               User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  customerId         String?
+  directoryCustomer  Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  source             OrderSource     @default(WEBSITE)
   status             OrderStatus     @default(PENDING)
   fulfillment        FulfillmentType
+  archivedAt         DateTime?
+  archivedByUserId   String?
+  archivedBy         User?           @relation("OrderArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
+  archiveReason      String          @default("")
   customerFirstName  String
   customerLastName   String
   customerEmail      String?
@@ -327,6 +406,9 @@ model Order {
   @@index([createdAt])
   @@index([status, createdAt])
   @@index([fulfillment, createdAt])
+  @@index([archivedAt, createdAt])
+  @@index([source, createdAt])
+  @@index([customerId, createdAt])
 }
 
 model RealtimeOutbox {

@@ -36,15 +36,28 @@ export function encodePc850(text) {
   return bytes;
 }
 
-/** GS ! size byte: double = 2x width and height, tall = 3x height only (one step up, columns unchanged). */
+/**
+ * GS ! size byte. One height step above the previous slip (the smallest step this printer has).
+ * Width stays the same, so the columns do not wrap. A true +2pt lives in the on-screen receipt.
+ */
 function sizeByte(line) {
-  if (line.double) return 0x11;
-  if (line.tall) return 0x02;
-  return 0x00;
+  if (line.double) return 0x12;
+  if (line.tall) return 0x03;
+  return 0x01;
+}
+
+function writeRun(out, text, bold, heavy) {
+  out.push(ESC, 0x45, bold ? 1 : 0);
+  const encoded = encodePc850(text ?? "");
+  out.push(...encoded);
+  if (heavy && encoded.length) {
+    for (let index = 0; index < encoded.length; index += 1) out.push(0x08);
+    out.push(...encoded);
+  }
 }
 
 /**
- * @param {{ lines: Array<{ text: string, align?: "left"|"center"|"right", bold?: boolean, double?: boolean, tall?: boolean, parts?: Array<{ text: string, bold?: boolean }> }>, cut?: boolean }} receipt
+ * @param {{ lines: Array<{ text: string, align?: "left"|"center"|"right", bold?: boolean, double?: boolean, tall?: boolean, heavy?: boolean, parts?: Array<{ text: string, bold?: boolean, heavy?: boolean }> }>, cut?: boolean }} receipt
  */
 export function buildEscPos(receipt, { codePage = CODE_PAGE_PC850, feedLines = 4 } = {}) {
   const out = [
@@ -59,13 +72,9 @@ export function buildEscPos(receipt, { codePage = CODE_PAGE_PC850, feedLines = 4
     out.push(ESC, 0x61, align);
     out.push(GS, 0x21, sizeByte(line));
     if (line.parts?.length) {
-      for (const part of line.parts) {
-        out.push(ESC, 0x45, part.bold ? 1 : 0);
-        out.push(...encodePc850(part.text ?? ""));
-      }
+      for (const part of line.parts) writeRun(out, part.text, Boolean(part.bold), Boolean(part.heavy));
     } else {
-      out.push(ESC, 0x45, line.bold ? 1 : 0);
-      out.push(...encodePc850(line.text ?? ""));
+      writeRun(out, line.text, Boolean(line.bold), Boolean(line.heavy));
     }
     out.push(LF);
   }

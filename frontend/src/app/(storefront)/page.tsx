@@ -139,7 +139,7 @@ export default async function HomePage() {
           <div className="grid gap-8 rounded-[1.75rem] bg-forest px-5 py-8 text-cream sm:px-8 lg:grid-cols-2 lg:items-center">
             <div>
               <p className="text-xs uppercase tracking-[0.22em] text-brand">{site.restaurant.yearsClaim}</p>
-              <h2 className="mt-3 font-display text-4xl sm:text-5xl">Toni&apos;s Pizzablitz Östringen</h2>
+              <h2 className="mt-3 font-display text-4xl sm:text-5xl">Pizzablitz Östringen</h2>
               <p className="mt-4 text-cream/75">
                 {site.restaurant.legalName}, Inhaber {site.restaurant.ownerName}. {site.restaurant.street}, {site.restaurant.postalCode} {site.restaurant.city}. Telefon {site.restaurant.phone}.
               </p>

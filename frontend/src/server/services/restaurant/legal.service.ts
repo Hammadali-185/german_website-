@@ -1,5 +1,6 @@
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
+import { hideToniName } from "@/lib/shop-name";
 import { getDataDir } from "@/server/db/data-dir";
 import { HttpError } from "@/server/utils/http";
 
@@ -25,7 +26,7 @@ export function cleanLegalContent(heading: string, content: string) {
   const first = withoutFooter.indexOf(heading);
   const second = first >= 0 ? withoutFooter.indexOf(heading, first + heading.length) : -1;
   const sliced = (second >= 0 ? withoutFooter.slice(second) : first >= 0 ? withoutFooter.slice(first) : withoutFooter).trim();
-  return sliced.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  return hideToniName(sliced.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n"));
 }
 
 /** File-backed legal copy — no Prisma / DATABASE_URL. */

@@ -5,6 +5,7 @@ import { newToken } from "@/server/utils/password";
 
 export const SESSION_COOKIE = "pb_session";
 export const CSRF_COOKIE = "pb_csrf";
+export const ARCHIVE_COOKIE = "pb_archive";
 
 const base = () =>
   ({
@@ -18,6 +19,22 @@ export function setSessionCookie(res: NextResponse, token: string) {
     ...base(),
     httpOnly: true,
     maxAge: 60 * 60 * 24 * 14,
+  });
+}
+
+export function setArchiveCookie(res: NextResponse, token: string, maxAge: number) {
+  res.cookies.set(ARCHIVE_COOKIE, token, {
+    ...base(),
+    httpOnly: true,
+    maxAge,
+  });
+}
+
+export function clearArchiveCookie(res: NextResponse) {
+  res.cookies.set(ARCHIVE_COOKIE, "", {
+    ...base(),
+    httpOnly: true,
+    maxAge: 0,
   });
 }
 

@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { NextResponse, type NextRequest } from "next/server";
 import type { User } from "@prisma/client";
-import { clearSessionCookie, ensureCsrfOnResponse, readCookie, SESSION_COOKIE, setSessionCookie } from "@/server/auth/cookies";
+import { clearArchiveCookie, clearSessionCookie, ensureCsrfOnResponse, readCookie, SESSION_COOKIE, setArchiveCookie, setSessionCookie } from "@/server/auth/cookies";
 import { assertAdmin, assertUser } from "@/server/auth/session";
 import { prisma } from "@/server/db/prisma";
 import { json } from "@/server/http/respond";
 import { clientKey, consumeRateLimit } from "@/server/middleware/rateLimit";
 import { handleAdminRequest } from "@/server/services/admin/admin-http";
+import { ensureOrderArchiveStorage } from "@/server/services/orders/order-archive-schema";
 import {
   addressSchema,
   loginSchema,
@@ -91,6 +92,10 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
   if (method === "GET" && join === "health") {
     const { healthResponse } = await import("@/server/http/health-response");
     return healthResponse(req);
+  }
+
+  if (path[0] === "admin" || path[0] === "orders" || path[0] === "print-agent") {
+    await ensureOrderArchiveStorage();
   }
 
   if (method === "GET" && join === "auth/csrf") {
@@ -222,7 +227,8 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
 
   if (method === "POST" && join === "orders") {
     await consumeRateLimit({ key: clientKey(req, "order"), limit: 30, windowMs: 15 * 60 * 1000 });
-    const order = await createOrder(orderSchema.parse(await req.json()), user?.id);
+    const parsed = orderSchema.parse(await req.json());
+    const order = await createOrder({ ...parsed, source: "WEBSITE" }, user?.id);
     return NextResponse.json(withPaypalPresentation(order), { status: 201 });
   }
 
@@ -297,6 +303,7 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
       url: req.nextUrl,
       body,
       adminUserId: admin.id,
+      clientKey: clientKey(req, "archive-fail"),
     });
     if (result.headers?.["content-type"]?.includes("text/csv")) {
       return new NextResponse(String(result.body), {
@@ -310,7 +317,10 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
         headers: result.headers,
       });
     }
-    return NextResponse.json(result.body, { status: result.status ?? 200, headers: result.headers });
+    const response = NextResponse.json(result.body, { status: result.status ?? 200, headers: result.headers });
+    if (result.archiveCookie === null) clearArchiveCookie(response);
+    else if (result.archiveCookie) setArchiveCookie(response, result.archiveCookie.token, result.archiveCookie.maxAge);
+    return response;
   }
 
   throw new HttpError(404, "API-Route nicht gefunden.", "NOT_FOUND");

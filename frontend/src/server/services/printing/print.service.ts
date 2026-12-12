@@ -5,6 +5,7 @@ import { HttpError } from "@/server/utils/http";
 import { hashToken, newToken } from "@/server/utils/password";
 import { schedulePublish } from "@/server/services/realtime/publish";
 import type { InvoiceView } from "@/components/admin/InvoiceDocument";
+import { publicShopName } from "@/lib/shop-name";
 import { issueInvoiceForOrder } from "@/server/services/invoices/invoice.service";
 import { ensurePrintStorage } from "./print-schema";
 import { isQaOrder } from "@/server/services/orders/qa-order";
@@ -98,7 +99,7 @@ export async function queueConfirmedPrint(orderId: string) {
   return processCheckoutPrint(orderId);
 }
 
-/** Invoice plus at most one automatic job. Safe to call again after a repeated status update. */
+/** Invoice plus two identical receipt jobs. A second call does not add more. */
 export async function processCheckoutPrint(orderId: string) {
   const started = Date.now();
   await ensurePrintStorage();
@@ -128,14 +129,19 @@ export async function processCheckoutPrint(orderId: string) {
     }
     if (settings.autoPrint && invoice.kind === "INVOICE") {
       const paper = thermalPaper(settings.paper);
-      await createJob({
-        invoiceId: invoice.id,
-        orderId,
-        dedupeKey: "AUTO",
-        paper,
-        printerId,
-        detail: "Automatischer Bon-Druckauftrag angelegt.",
-      });
+      for (const copy of [
+        { dedupeKey: "AUTO", detail: "Automatischer Bon-Druckauftrag angelegt." },
+        { dedupeKey: "AUTO-2", detail: "Zweiter Bon-Druckauftrag angelegt." },
+      ]) {
+        await createJob({
+          invoiceId: invoice.id,
+          orderId,
+          dedupeKey: copy.dedupeKey,
+          paper,
+          printerId,
+          detail: copy.detail,
+        });
+      }
     }
     await prisma.printIntent.update({ where: { id: intent.id }, data: { processedAt: new Date(), lastError: null } });
     return { invoiceId: invoice.id, ms: Date.now() - started };
@@ -646,7 +652,7 @@ async function receiptItems(view: InvoiceView): Promise<ReceiptItem[]> {
 
 /** Bon-only shop name. The stored invoice snapshot and the A4 invoice keep the registered trade name. */
 function withReceiptHeader(view: InvoiceView, header: string): InvoiceView {
-  const name = header.trim();
+  const name = publicShopName(header);
   return name ? { ...view, businessJson: { ...view.businessJson, tradeName: name } } : view;
 }
 

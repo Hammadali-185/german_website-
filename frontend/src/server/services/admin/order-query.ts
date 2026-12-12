@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { HttpError } from "@/server/utils/http";
+import { ensureOrderArchiveStorage } from "../orders/order-archive-schema.js";
 import { orderInclude, presentOrder } from "../orders/orders.service.js";
 import { SALES_EXCLUDED_STATUSES, addCalendarDays, berlinInstant, utcTimestamp } from "./reporting.js";
 
@@ -24,6 +25,8 @@ export type OrderListQuery = {
   page: number;
   pageSize: number;
   queue?: DeliveryQueue;
+  source?: "WEBSITE" | "PHONE" | "WALK_IN";
+  paymentMethod?: "CASH" | "PAYPAL" | "CARD" | "SOFORT";
 };
 
 function textList(values: readonly string[]) {
@@ -38,6 +41,7 @@ export function searchClauses(raw: string | undefined) {
     Prisma.sql`o."customerFirstName" ILIKE ${like}`,
     Prisma.sql`o."customerLastName" ILIKE ${like}`,
     Prisma.sql`(o."customerFirstName" || ' ' || o."customerLastName") ILIKE ${like}`,
+    Prisma.sql`COALESCE(o."customerEmail", '') ILIKE ${like}`,
   ];
   const code = q.replace(/^PB-/i, "");
   if (/^\d+$/.test(code) && code.length <= 9) clauses.push(Prisma.sql`o."publicNumber" = ${Number(code)}`);
@@ -46,8 +50,10 @@ export function searchClauses(raw: string | undefined) {
   return clauses;
 }
 
-function whereSql(query: OrderListQuery, fulfillment: "DELIVERY" | "PICKUP" | undefined) {
-  const parts: Prisma.Sql[] = [Prisma.sql`TRUE`];
+function whereSql(query: OrderListQuery, fulfillment: "DELIVERY" | "PICKUP" | undefined, visibility: "active" | "archived" = "active") {
+  const parts: Prisma.Sql[] = [
+    visibility === "archived" ? Prisma.sql`o."archivedAt" IS NOT NULL` : Prisma.sql`o."archivedAt" IS NULL`,
+  ];
   if (fulfillment) parts.push(Prisma.sql`o.fulfillment::text = ${fulfillment}`);
   const statuses = query.queue && query.queue !== "all" ? DELIVERY_QUEUES[query.queue] : query.status ? [query.status] : null;
   if (statuses) parts.push(Prisma.sql`o.status::text IN (${textList(statuses)})`);
@@ -60,19 +66,24 @@ function whereSql(query: OrderListQuery, fulfillment: "DELIVERY" | "PICKUP" | un
       throw new HttpError(400, error instanceof Error ? error.message : "Der Zeitraum ist ungültig.", "BAD_RANGE");
     }
   }
+  if (query.source) parts.push(Prisma.sql`o.source::text = ${query.source}`);
+  if (query.paymentMethod) {
+    parts.push(Prisma.sql`EXISTS (SELECT 1 FROM "Payment" p WHERE p."orderId" = o.id AND p.method::text = ${query.paymentMethod})`);
+  }
   const search = searchClauses(query.q);
   if (search.length) parts.push(Prisma.sql`(${Prisma.join(search, " OR ")})`);
   return Prisma.join(parts, " AND ");
 }
 
-async function pageOrders(query: OrderListQuery, fulfillment: "DELIVERY" | "PICKUP" | undefined) {
+async function pageOrders(query: OrderListQuery, fulfillment: "DELIVERY" | "PICKUP" | undefined, visibility: "active" | "archived" = "active") {
+  await ensureOrderArchiveStorage();
   const offset = (query.page - 1) * query.pageSize;
   const oldest = query.sort === "oldest";
   const [countRows, idRows] = await Promise.all([
-    prisma.$queryRaw<{ count: unknown }[]>`SELECT COUNT(*) AS count FROM "Order" o WHERE ${whereSql(query, fulfillment)}`,
+    prisma.$queryRaw<{ count: unknown }[]>`SELECT COUNT(*) AS count FROM "Order" o WHERE ${whereSql(query, fulfillment, visibility)}`,
     prisma.$queryRaw<{ id: string }[]>`
       SELECT o.id FROM "Order" o
-      WHERE ${whereSql(query, fulfillment)}
+      WHERE ${whereSql(query, fulfillment, visibility)}
       ORDER BY o."createdAt" ${oldest ? Prisma.sql`ASC` : Prisma.sql`DESC`}, o.id ${oldest ? Prisma.sql`ASC` : Prisma.sql`DESC`}
       LIMIT ${query.pageSize} OFFSET ${offset}
     `,
@@ -94,12 +105,25 @@ async function pageOrders(query: OrderListQuery, fulfillment: "DELIVERY" | "PICK
 }
 
 export function listAdminOrders(query: OrderListQuery) {
-  return pageOrders(query, query.fulfillment);
+  return pageOrders(query, query.fulfillment, "active");
+}
+
+export function listArchiveOrders(query: OrderListQuery) {
+  return pageOrders(query, query.fulfillment, "archived");
+}
+
+export async function activeOrderIds(query: OrderListQuery) {
+  await ensureOrderArchiveStorage();
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT o.id FROM "Order" o WHERE ${whereSql(query, query.fulfillment, "active")}
+  `;
+  return rows.map((row) => row.id);
 }
 
 export async function getAdminOrder(id: string) {
+  await ensureOrderArchiveStorage();
   const order = await prisma.order.findUnique({ where: { id }, include: orderInclude });
-  if (!order) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
+  if (!order || order.archivedAt) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
   return presentOrder(order);
 }
 

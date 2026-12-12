@@ -82,7 +82,9 @@ describe("thermal receipt lines", () => {
     expect(text).toMatch(/Zahlart: Bar\s+Fon: 0176 1234567/);
     const zahlart = buildThermalReceipt(invoice, "ROLL_80").lines.find((line) => line.text.includes("Zahlart:"));
     expect(zahlart?.parts?.find((part) => part.text === "Bar")?.bold).toBe(true);
+    expect(zahlart?.parts?.find((part) => part.text === "Bar")?.heavy).toBe(true);
     expect(zahlart?.parts?.find((part) => part.text.startsWith("Zahlart:"))?.bold).toBeUndefined();
+    expect(buildThermalReceipt(invoice, "ROLL_80").lines.find((line) => line.text === "Auftragsdaten")?.heavy).toBe(true);
     expect(text).toMatch(/^Anweisungen\n {2}Bitte klingeln - 2\. Stock, Tür links$/m);
     expect(text).toMatch(/^Lieferadresse\n {2}Jörg Maßmann\n {2}Hauptstraße 2\n {2}76684 Östringen$/m);
     expect(text).toContain("34,00€");
@@ -167,6 +169,20 @@ describe("thermal receipt lines", () => {
     expect(receipt.lines.find((line) => line.text === "  Jörg Maßmann")?.tall).toBe(true);
     expect(receipt.lines.find((line) => line.text === "Kuhngasse 1")?.tall).toBeUndefined();
     expect(receipt.lines.find((line) => line.text === "Pizza Blitz")?.double).toBe(true);
+  });
+
+  it("does not print Toni's Pizzablitz", () => {
+    const text = buildThermalReceipt(
+      {
+        ...invoice,
+        businessJson: { ...invoice.businessJson, tradeName: "Toni's Pizzablitz Östringen", legalName: "Toni's Pizzablitz" },
+      },
+      "ROLL_80",
+    )
+      .lines.map((line) => line.text)
+      .join("\n");
+    expect(text).not.toMatch(/toni/i);
+    expect(text).toContain("Pizzablitz Östringen");
   });
 
   it("does not print the order number", () => {

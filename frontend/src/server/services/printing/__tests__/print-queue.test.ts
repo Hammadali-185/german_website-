@@ -154,9 +154,10 @@ describe("automatic thermal receipt print queue", () => {
     expect(second).toMatchObject({ skipped: "done" });
     expect(await prisma.invoice.count({ where: { orderId: pending.id } })).toBe(1);
     expect(await prisma.printJob.count({ where: { orderId: pending.id, dedupeKey: "AUTO" } })).toBe(1);
+    expect(await prisma.printJob.count({ where: { orderId: pending.id, dedupeKey: "AUTO-2" } })).toBe(1);
     await prisma.order.update({ where: { id: pending.id }, data: { status: "ACCEPTED" } });
     expect(await queueConfirmedPrint(pending.id)).toMatchObject({ skipped: "done" });
-    expect(await prisma.printJob.count({ where: { orderId: pending.id, dedupeKey: "AUTO" } })).toBe(1);
+    expect(await prisma.printJob.count({ where: { orderId: pending.id } })).toBe(2);
   });
 
   it("queues one automatic job after the order exists and does not duplicate it", async () => {
@@ -168,10 +169,9 @@ describe("automatic thermal receipt print queue", () => {
     expect(first).toMatchObject({ invoiceId: expect.any(String) });
     const again = await processCheckoutPrint(order.id);
     expect(again).toMatchObject({ skipped: "done" });
-    const jobs = await prisma.printJob.findMany({ where: { orderId: order.id, dedupeKey: "AUTO" } });
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0]?.status).toBe("PENDING");
-    expect(jobs[0]?.paper).toBe("ROLL_80");
+    const jobs = await prisma.printJob.findMany({ where: { orderId: order.id, dedupeKey: { in: ["AUTO", "AUTO-2"] } }, orderBy: { dedupeKey: "asc" } });
+    expect(jobs.map((job) => job.dedupeKey)).toEqual(["AUTO", "AUTO-2"]);
+    expect(jobs.every((job) => job.status === "PENDING" && job.paper === "ROLL_80")).toBe(true);
     const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId: order.id } });
     expect(invoice.number).toMatch(/^RE-/);
     console.log("PRINT_QUEUE_MS", JSON.stringify({ invoiceAndJob: Math.round(elapsed) }));

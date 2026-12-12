@@ -1,4 +1,5 @@
 import { unstable_cache } from "next/cache";
+import { publicShopName } from "@/lib/shop-name";
 import { isRestaurantOpen, type OpeningHour } from "@pizzablitz/shared";
 import type { Category, Product, Restaurant, SiteContent } from "@/types/catalog";
 import { CatalogUnavailableError } from "@/lib/catalog-errors";
@@ -33,9 +34,9 @@ function mapRestaurant(raw: Awaited<ReturnType<typeof getRestaurant>>): Restaura
     : null;
 
   return withOpen({
-    publicName: raw.publicName,
-    tradeName: raw.tradeName,
-    legalName: raw.legalName,
+    publicName: publicShopName(raw.publicName) || raw.publicName,
+    tradeName: publicShopName(raw.tradeName) || raw.tradeName,
+    legalName: publicShopName(raw.legalName) || raw.legalName,
     ownerName: raw.ownerName,
     street: raw.street,
     postalCode: raw.postalCode,

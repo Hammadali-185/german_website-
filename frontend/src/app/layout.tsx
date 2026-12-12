@@ -26,7 +26,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: { default: "Pizza Blitz Östringen", template: "%s · Pizza Blitz" },
   description:
-    "Pizza, Burger und italienische Spezialitäten von Toni's Pizzablitz in Östringen. Frisch zubereitet, zum Abholen oder Liefern.",
+    "Pizza, Burger und italienische Spezialitäten von Pizzablitz in Östringen. Frisch zubereitet, zum Abholen oder Liefern.",
   icons: {
     icon: [{ url: "/images/original/logo.png", type: "image/png" }],
     shortcut: "/images/original/logo.png",

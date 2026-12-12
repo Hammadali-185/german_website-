@@ -2,9 +2,9 @@
 
 import { api, warmApi } from "@/lib/api";
 import { startPolling } from "@/lib/order-sync-client";
-import { LogOut, Menu, PanelLeft, Store, X } from "lucide-react";
+import { Lock, LogOut, Menu, PanelLeft, Store, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { adminNavGroups, findAdminNavItem, type AdminSection } from "./adminNav";
 import { CatalogDesk } from "./CatalogDesk";
 import { ContactDesk } from "./ContactDesk";
@@ -19,6 +19,8 @@ import { PrinterDesk } from "./PrinterDesk";
 import { OrderDesk } from "./OrderDesk";
 import { ReportsDesk } from "./ReportsDesk";
 import { StatusDesk } from "./StatusDesk";
+import { ArchiveDesk } from "./ArchiveDesk";
+import { PhoneOrderDesk } from "./PhoneOrderDesk";
 
 type AdminUser = { id: string; email: string; firstName: string; lastName: string; role: string };
 type Area = Parameters<typeof SettingsPanel>[0]["areas"][number];
@@ -42,10 +44,13 @@ function needsSettings(section: AdminSection) {
   return section === "system-settings" || section === "catalog-areas" || section === "catalog-hours";
 }
 
-export function AdminDashboard() {
+export function AdminDashboard({ initialSection }: { initialSection?: AdminSection }) {
   const [user, setUser] = useState<AdminUser | null>(null);
   const [checking, setChecking] = useState(true);
-  const [section, setSection] = useState<AdminSection>("dashboard");
+  const [section, setSection] = useState<AdminSection>(initialSection === "phone-orders" ? "phone-orders" : "dashboard");
+  const [archivePrompt, setArchivePrompt] = useState(false);
+  const [archivePassword, setArchivePassword] = useState("");
+  const [archiveError, setArchiveError] = useState("");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
@@ -66,6 +71,13 @@ export function AdminDashboard() {
   const reconcileAt = useRef(0);
 
   const activeItem = useMemo(() => findAdminNavItem(section), [section]);
+
+  useEffect(() => {
+    if (!user || initialSection !== "archive") return;
+    void openArchive();
+    // Only the first authenticated view of /admin/archive should ask.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, initialSection]);
 
   useEffect(() => {
     function onNav(event: Event) {
@@ -131,13 +143,14 @@ export function AdminDashboard() {
         if (syncCursor.current.since) params.set("since", syncCursor.current.since);
         if (syncCursor.current.sinceId) params.set("sinceId", syncCursor.current.sinceId);
         const data = await api<{
-          items: Array<{ id: string; status: string; createdAt: string }>;
+          items: Array<{ id: string; status: string; createdAt: string; archivedAt?: string | null }>;
           nextSince: string | null;
           nextSinceId: string | null;
         }>(`/api/admin/orders/sync?${params}`, { signal });
 
         let bumped = false;
         for (const order of data.items) {
+          if (order.archivedAt) continue;
           const isNew = !knownIds.current.has(order.id);
           knownIds.current.add(order.id);
           if (isNew && order.status === "PENDING") {
@@ -172,6 +185,34 @@ export function AdminDashboard() {
         </div>
       </div>
     );
+  }
+
+  async function openArchive() {
+    setArchiveError("");
+    try {
+      const session = await api<{ unlocked: boolean }>("/api/admin/archive/session");
+      if (session.unlocked) {
+        setSection("archive");
+        setArchivePrompt(false);
+        return;
+      }
+    } catch (caught) {
+      setArchiveError(caught instanceof Error ? caught.message : "Der Bereich konnte nicht geöffnet werden.");
+    }
+    setArchivePrompt(true);
+  }
+
+  async function submitArchivePassword(event: FormEvent) {
+    event.preventDefault();
+    setArchiveError("");
+    try {
+      await api("/api/admin/archive/unlock", { method: "POST", body: JSON.stringify({ password: archivePassword }) });
+      setArchivePassword("");
+      setArchivePrompt(false);
+      setSection("archive");
+    } catch (caught) {
+      setArchiveError(caught instanceof Error ? caught.message : "Das Passwort ist falsch.");
+    }
   }
 
   function go(id: AdminSection) {
@@ -282,7 +323,7 @@ export function AdminDashboard() {
             <PanelLeft className="h-4 w-4" />
           </button>
           <div>
-            <p className="text-sm font-medium">{activeItem?.label}</p>
+            <p className="text-sm font-medium">{section === "archive" ? "Archiv" : activeItem?.label}</p>
             <p className="text-xs text-mute">Angemeldet als {user.firstName} {user.lastName}</p>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-3">
@@ -300,6 +341,9 @@ export function AdminDashboard() {
             <span className={`rounded-full px-3 py-2 text-xs font-medium ${live ? "bg-brand/15 text-brand-deep" : "bg-white text-mute"}`}>
               {live ? "Live" : "Getrennt"}
             </span>
+            <button type="button" aria-label="Geschützter Bereich" title="Geschützter Bereich" onClick={() => void openArchive()} className="grid h-10 w-10 place-items-center rounded-full border border-forest/10 bg-white text-mute">
+              <Lock className="h-4 w-4" />
+            </button>
             <Link href="/" className="inline-flex min-h-10 items-center gap-2 rounded-full border border-forest/10 bg-white px-3 text-sm">
               <Store className="h-4 w-4" />
               Zum Shop
@@ -310,6 +354,8 @@ export function AdminDashboard() {
           {error ? <p className="mb-4 rounded-2xl border border-brand/20 bg-white p-4 text-sm text-brand">{error}</p> : null}
           {section === "dashboard" ? <DashboardHome refreshKey={refreshKey} live={live} /> : null}
           {section === "sales-orders" ? <OrderDesk mode="orders" refreshKey={refreshKey} freshIds={freshIds} /> : null}
+          {section === "phone-orders" ? <PhoneOrderDesk /> : null}
+          {section === "archive" ? <ArchiveDesk onLocked={() => { setSection("dashboard"); setArchivePrompt(true); }} /> : null}
           {section === "invoices" ? <InvoiceDesk /> : null}
           {section === "printing" ? <PrinterDesk /> : null}
           {section === "sales-deliveries" ? <OrderDesk mode="deliveries" refreshKey={refreshKey} freshIds={freshIds} /> : null}
@@ -358,6 +404,21 @@ export function AdminDashboard() {
           ) : null}
         </main>
       </div>
+      {archivePrompt ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 px-4">
+          <form onSubmit={(event) => void submitArchivePassword(event)} className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+            <p className="font-medium">Geschützter Bereich</p>
+            <label className="mt-3 block text-sm">Passwort
+              <input type="password" autoFocus value={archivePassword} onChange={(event) => setArchivePassword(event.target.value)} className="mt-1 w-full rounded-lg border border-neutral-200 px-3 py-2" autoComplete="current-password" />
+            </label>
+            {archiveError ? <p className="mt-2 text-sm text-[#C8102E]">{archiveError}</p> : null}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => { setArchivePrompt(false); setArchiveError(""); }} className="rounded-lg border border-neutral-200 px-3 py-2 text-sm">Abbrechen</button>
+              <button type="submit" className="rounded-lg bg-[#1C1F22] px-3 py-2 text-sm text-white">Öffnen</button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </div>
   );
 }

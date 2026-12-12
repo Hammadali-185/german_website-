@@ -20,6 +20,7 @@ export type DeskOrder = {
   id: string;
   publicNumber: number;
   orderCode: string;
+  source?: string;
   status: string;
   fulfillment: string;
   customerFirstName: string;
@@ -113,6 +114,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [fulfillment, setFulfillment] = useState("");
+  const [source, setSource] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [sort, setSort] = useState("newest");
@@ -141,6 +143,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
     if (mode === "orders") {
       if (status) params.set("status", status);
       if (fulfillment) params.set("fulfillment", fulfillment);
+      if (source) params.set("source", source);
     } else {
       params.set("queue", queue);
     }
@@ -152,7 +155,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
       .catch((caught) => { if (!cancelled) setError(caught instanceof Error ? caught.message : "Die Liste konnte nicht geladen werden."); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [mode, q, status, fulfillment, from, to, sort, queue, page, refreshKey, revision]);
+  }, [mode, q, status, fulfillment, source, from, to, sort, queue, page, refreshKey, revision]);
 
   useEffect(() => {
     if (!selectedId) { setSelected(null); setDetailError(""); return; }
@@ -207,7 +210,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
 
   async function removeOrder(order: DeskOrder) {
     if (deleting) return;
-    if (!window.confirm(`Bestellung ${order.orderCode} unwiderruflich löschen? Sie wird auch aus der Datenbank entfernt.`)) return;
+    if (!window.confirm(`Bestellung ${order.orderCode} ins geschützte Archiv verschieben? Sie bleibt gespeichert und verschwindet nur aus dieser Liste.`)) return;
     setDeleting(order.id);
     setError("");
     try {
@@ -219,7 +222,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
       if ((data?.items.length ?? 0) <= 1 && page > 1) setPage((value) => value - 1);
       setRevision((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Die Bestellung wurde nicht gelöscht.");
+      setError(caught instanceof Error ? caught.message : "Die Bestellung wurde nicht archiviert.");
     } finally {
       setDeleting(null);
     }
@@ -227,17 +230,24 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
 
   async function removeAllOrders() {
     if (deleting || !data?.total) return;
-    if (!window.confirm("Alle Bestellungen unwiderruflich aus der Datenbank löschen? Das betrifft jede Bestellung, nicht nur diese Seite.")) return;
+    if (!window.confirm("Alle Bestellungen dieser Auswahl ins geschützte Archiv verschieben? Sie bleiben gespeichert und werden nur aus der normalen Liste entfernt. Das betrifft die gesamte Auswahl, nicht nur diese Seite.")) return;
     setDeleting("all");
     setError("");
     try {
-      await api("/api/admin/orders", { method: "DELETE" });
+      const params = new URLSearchParams();
+      if (q.trim()) params.set("q", q.trim());
+      if (status) params.set("status", status);
+      if (fulfillment) params.set("fulfillment", fulfillment);
+      if (source) params.set("source", source);
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
+      await api(`/api/admin/orders?${params.toString()}`, { method: "DELETE" });
       setSelectedId(null);
       setSelected(null);
       if (page !== 1) setPage(1);
       setRevision((value) => value + 1);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Die Bestellungen wurden nicht gelöscht.");
+      setError(caught instanceof Error ? caught.message : "Die Bestellungen wurden nicht archiviert.");
     } finally {
       setDeleting(null);
     }
@@ -276,6 +286,14 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
                 <option value="PICKUP">Abholung</option>
               </select>
             </label>
+            <label className="text-sm">Quelle
+              <select value={source} onChange={(event) => { setSource(event.target.value); resetPage(); }} className="mt-1 block rounded-lg border border-neutral-200 px-2 py-2">
+                <option value="">Alle</option>
+                <option value="WEBSITE">Website</option>
+                <option value="PHONE">Telefon</option>
+                <option value="WALK_IN">Vor Ort</option>
+              </select>
+            </label>
           </>
         ) : null}
         <label className="text-sm">Von <input type="date" value={from} onChange={(event) => { setFrom(event.target.value); resetPage(); }} className="mt-1 block rounded-lg border border-neutral-200 px-2 py-2" /></label>
@@ -294,7 +312,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
             className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#C8102E] px-3 text-sm text-white disabled:opacity-40"
           >
             <BinIcon />
-            {deleting === "all" ? "Wird gelöscht…" : "Alle löschen"}
+            {deleting === "all" ? "Wird verschoben…" : "Alle löschen"}
           </button>
         ) : null}
       </div>
@@ -337,7 +355,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
             <tbody>
               {data?.items.map((order) => (
                 <tr key={order.id} onClick={() => setSelectedId(order.id)} className={`cursor-pointer border-b border-neutral-100 ${isFresh(order, freshIds) ? "bg-[#C8102E]/10" : selected?.id === order.id ? "bg-neutral-50" : ""}`}>
-                  <td className="p-3 font-medium">{order.orderCode}{isFresh(order, freshIds) ? <span className="ml-2 rounded-full bg-[#C8102E] px-2 py-0.5 text-[11px] text-white">Neu</span> : null}</td>
+                  <td className="p-3 font-medium">{order.orderCode}{isFresh(order, freshIds) ? <span className="ml-2 rounded-full bg-[#C8102E] px-2 py-0.5 text-[11px] text-white">Neu</span> : null}{mode === "orders" && order.source && order.source !== "WEBSITE" ? <span className="ml-2 text-xs text-neutral-500">{order.source === "PHONE" ? "Telefon" : "Vor Ort"}</span> : null}</td>
                   <td>{order.customerFirstName} {order.customerLastName}<br /><span className="text-neutral-500">{order.customerPhone}</span></td>
                   <td>{mode === "deliveries" ? <>{order.street}, {order.postalCode} {order.city}<br /><span className="text-neutral-500">{order.deliveryArea?.locality ?? "—"}{typeof order.distanceKm === "number" ? ` · ${order.distanceKm.toLocaleString("de-DE", { maximumFractionDigits: 1 })} km` : ""} · {formatEuro(order.deliveryFeeCents)}</span></> : (order.fulfillment === "DELIVERY" ? "Lieferung" : "Abholung")}</td>
                   <td>{berlinTime(order.createdAt)}</td>
@@ -347,7 +365,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
                     <td className="p-3">
                       <button
                         type="button"
-                        aria-label={`Bestellung ${order.orderCode} löschen`}
+                        aria-label={`Bestellung ${order.orderCode} archivieren`}
                         disabled={deleting !== null}
                         onClick={(event) => {
                           event.stopPropagation();

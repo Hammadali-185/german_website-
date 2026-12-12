@@ -97,6 +97,8 @@ describe("loadSite database path", () => {
     expect(site.products[0]?.id.startsWith("file-")).toBe(false);
     expect(site.products[0]?.orderingEnabled).toBe(true);
     expect(site.restaurant.open === true || site.restaurant.open === false).toBe(true);
+    expect(site.restaurant.tradeName).toBe("Pizzablitz Östringen");
+    expect(site.restaurant.tradeName).not.toMatch(/toni/i);
   });
 
   it("surfaces CatalogUnavailableError when the database catalog is empty", async () => {

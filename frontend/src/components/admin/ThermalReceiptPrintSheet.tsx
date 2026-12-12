@@ -31,13 +31,15 @@ export function ThermalReceiptPrintSheet({
     .thermal-receipt {
       width: 100%;
       font-family: "Consolas", "Courier New", monospace;
-      /* One printer column per character: Consolas advances 0.55em per glyph. */
-      font-size: calc(${widthMm - 6}mm / var(--cols) / 0.55);
+      /* Column width stays the same. +2pt is pulled back with tracking so the right edge is not cut off. */
+      font-size: calc(${widthMm - 6}mm / var(--cols) / 0.55 + 2pt);
+      letter-spacing: calc((${widthMm - 6}mm / var(--cols)) - 0.55em);
       line-height: 1.2;
       color: #000;
     }
     .thermal-receipt .line { white-space: pre; overflow: hidden; }
     .thermal-receipt .bold { font-weight: 700; }
+    .thermal-receipt .heavy { font-weight: 900; -webkit-text-stroke: 0.7px #000; paint-order: stroke fill; }
     .thermal-receipt .tall { transform: scaleY(2); transform-origin: top; margin-bottom: 1.2em; }
     .thermal-receipt .double { font-size: 2em; }
     @media print {

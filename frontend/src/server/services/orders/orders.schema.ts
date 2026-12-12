@@ -6,6 +6,7 @@ export const cartItemSchema = z.object({
   quantity: z.number().int().positive().max(50),
   choiceOptionIds: z.array(z.string()).default([]),
   extraIds: z.array(z.string()).default([]),
+  note: z.string().trim().max(200).optional(),
 });
 
 export const quoteSchema = z.object({
@@ -42,6 +43,8 @@ export const orderSchema = quoteSchema.extend({
   }),
   address: z.object({
     street: z.string().trim().default(""),
+    houseNumber: z.string().trim().max(20).optional(),
+    extra: z.string().trim().max(120).optional(),
     postalCode: z.string().trim().default(""),
     city: z.string().trim().default(""),
     latitude: z.number().gte(-90).lte(90).optional(),
@@ -49,6 +52,7 @@ export const orderSchema = quoteSchema.extend({
   }),
   notes: z.string().trim().max(500).default(""),
   paymentMethod: z.enum(["CASH", "PAYPAL", "CARD", "SOFORT"]),
+  source: z.enum(["WEBSITE", "PHONE", "WALK_IN"]).optional(),
 });
 
 export const contactSchema = z.object({

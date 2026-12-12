@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { formatEuro, formatGermanDate } from "@/lib/format";
+import { publicShopName } from "@/lib/shop-name";
 import { orderCode } from "@pizzablitz/shared";
 
 type InvoicePdf = {
@@ -89,9 +90,9 @@ export async function renderInvoicePdf(invoice: InvoicePdf) {
     y -= 22;
   };
 
-  draw(text(business.tradeName) || text(business.legalName) || "Restaurant", margin, 16, bold);
+  draw(publicShopName(text(business.tradeName)) || publicShopName(text(business.legalName)) || "Restaurant", margin, 16, bold);
   y -= 16;
-  for (const line of [text(business.legalName), [text(business.street), `${text(business.postalCode)} ${text(business.city)}`.trim()].filter(Boolean).join(", "), text(business.phone), text(business.email), text(business.vatId) ? `USt-IdNr. ${text(business.vatId)}` : "", text(business.taxNumber) ? `Steuernummer ${text(business.taxNumber)}` : ""].filter(Boolean)) {
+  for (const line of [publicShopName(text(business.legalName)), [text(business.street), `${text(business.postalCode)} ${text(business.city)}`.trim()].filter(Boolean).join(", "), text(business.phone), text(business.email), text(business.vatId) ? `USt-IdNr. ${text(business.vatId)}` : "", text(business.taxNumber) ? `Steuernummer ${text(business.taxNumber)}` : ""].filter(Boolean)) {
     draw(line, margin, 9);
     y -= 12;
   }

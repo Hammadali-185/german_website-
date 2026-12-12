@@ -1,0 +1,493 @@
+"use client";
+
+import { api } from "@/lib/api";
+import { formatEuro } from "@/lib/format";
+import { useEffect, useMemo, useState } from "react";
+
+type DirectoryCustomer = {
+  id: string;
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email: string;
+  addresses: Array<{ id: string; street: string; houseNumber: string; postalCode: string; city: string; extra: string; latitude: number | null; longitude: number | null }>;
+};
+
+type AddressHit = {
+  street: string;
+  houseNumber: string;
+  postalCode: string;
+  city: string;
+  extra: string;
+  latitude: number | null;
+  longitude: number | null;
+  orders: number;
+  customers: Array<{ id: string; firstName: string; lastName: string; phone: string }>;
+};
+
+type MapHit = { id: string; label: string; street: string; postalCode: string; city: string; latitude: number; longitude: number };
+
+type ProductHit = { id: string; name: string; minPriceCents: number };
+type ProductDetail = {
+  id: string;
+  name: string;
+  variants: Array<{
+    id: string;
+    label: string;
+    detail: string;
+    priceCents: number;
+    choiceGroups: Array<{ id: string; name: string; required: boolean; options: Array<{ id: string; label: string; priceCents: number }> }>;
+    extras: Array<{ id: string; name: string; priceCents: number }>;
+  }>;
+};
+
+type Line = {
+  key: string;
+  productId: string;
+  variantId: string;
+  name: string;
+  variantLabel: string;
+  quantity: number;
+  extraIds: string[];
+  extraNames: string[];
+  choiceOptionIds: string[];
+  note: string;
+};
+
+type Quote = {
+  subtotalCents: number;
+  discountCents: number;
+  couponSummary?: string | null;
+  deliveryFeeCents: number;
+  totalCents: number;
+  minimumOrderCents: number;
+};
+
+const field = "mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2";
+
+export function PhoneOrderDesk() {
+  const [source, setSource] = useState<"PHONE" | "WALK_IN">("PHONE");
+  const [fulfillment, setFulfillment] = useState<"DELIVERY" | "PICKUP">("DELIVERY");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [street, setStreet] = useState("");
+  const [houseNumber, setHouseNumber] = useState("");
+  const [postalCode, setPostalCode] = useState("");
+  const [city, setCity] = useState("");
+  const [extra, setExtra] = useState("");
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
+  const [customerId, setCustomerId] = useState<string | null>(null);
+  const [customers, setCustomers] = useState<DirectoryCustomer[]>([]);
+  const [addresses, setAddresses] = useState<AddressHit[]>([]);
+  const [mapHits, setMapHits] = useState<MapHit[]>([]);
+  const [areas, setAreas] = useState<Array<{ id: string; locality: string; minimumOrderCents: number; deliveryFeeCents: number | null }>>([]);
+  const [areaId, setAreaId] = useState("");
+  const [productQuery, setProductQuery] = useState("");
+  const [products, setProducts] = useState<ProductHit[]>([]);
+  const [product, setProduct] = useState<ProductDetail | null>(null);
+  const [variantId, setVariantId] = useState("");
+  const [extraIds, setExtraIds] = useState<string[]>([]);
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [quantity, setQuantity] = useState(1);
+  const [itemNote, setItemNote] = useState("");
+  const [lines, setLines] = useState<Line[]>([]);
+  const [couponCode, setCouponCode] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "PAYPAL">("CASH");
+  const [paypalOn, setPaypalOn] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [quoteError, setQuoteError] = useState("");
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const [history, setHistory] = useState<Array<{ id: string; orderCode: string; createdAt: string; totalCents: number; status: string; source?: string; archivedAt?: string | null }>>([]);
+
+  const variant = product?.variants.find((item) => item.id === variantId) ?? product?.variants[0];
+
+  useEffect(() => {
+    api<Array<{ method: string; available: boolean }>>("/api/payments/methods")
+      .then((methods) => setPaypalOn(methods.some((method) => method.method === "PAYPAL" && method.available)))
+      .catch(() => setPaypalOn(false));
+  }, []);
+
+  useEffect(() => {
+    const term = name.trim();
+    if (term.length < 2) { setCustomers([]); return; }
+    const timer = window.setTimeout(() => {
+      api<{ items: DirectoryCustomer[] }>(`/api/admin/directory/search?q=${encodeURIComponent(term)}`)
+        .then((result) => setCustomers(result.items))
+        .catch(() => setCustomers([]));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [name]);
+
+  useEffect(() => {
+    const term = street.trim();
+    if (fulfillment !== "DELIVERY" || term.length < 2) { setAddresses([]); setMapHits([]); return; }
+    const timer = window.setTimeout(() => {
+      api<{ items: AddressHit[] }>(`/api/admin/directory/addresses?q=${encodeURIComponent(term)}`)
+        .then((result) => setAddresses(result.items))
+        .catch(() => setAddresses([]));
+      api<{ suggestions: MapHit[] }>(`/api/delivery/suggest?q=${encodeURIComponent([term, houseNumber].filter(Boolean).join(" "))}`)
+        .then((result) => setMapHits(result.suggestions ?? []))
+        .catch(() => setMapHits([]));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [street, houseNumber, fulfillment]);
+
+  useEffect(() => {
+    const term = productQuery.trim();
+    if (term.length < 2) { setProducts([]); return; }
+    const timer = window.setTimeout(() => {
+      api<{ items: ProductHit[] }>(`/api/admin/phone-orders/products?q=${encodeURIComponent(term)}`)
+        .then((result) => setProducts(result.items))
+        .catch(() => setProducts([]));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [productQuery]);
+
+  useEffect(() => {
+    if (fulfillment !== "DELIVERY" || postalCode.trim().length < 4) { setAreas([]); return; }
+    api<{ matches: Array<{ id: string; locality: string; minimumOrderCents: number; deliveryFeeCents: number | null }> }>("/api/delivery/check", {
+      method: "POST",
+      body: JSON.stringify({ postalCode: postalCode.trim(), city }),
+    })
+      .then((result) => {
+        setAreas(result.matches ?? []);
+        setAreaId((current) => current && result.matches?.some((area) => area.id === current) ? current : result.matches?.[0]?.id ?? "");
+      })
+      .catch(() => setAreas([]));
+  }, [postalCode, city, fulfillment]);
+
+  const quoteBody = useMemo(() => ({
+    fulfillment,
+    postalCode: fulfillment === "DELIVERY" ? postalCode.trim() : "",
+    deliveryAreaId: fulfillment === "DELIVERY" ? areaId || undefined : undefined,
+    latitude: fulfillment === "DELIVERY" && latitude != null ? latitude : undefined,
+    longitude: fulfillment === "DELIVERY" && longitude != null ? longitude : undefined,
+    couponCode: couponCode.trim() || undefined,
+    items: lines.map((line) => ({
+      productId: line.productId,
+      variantId: line.variantId,
+      quantity: line.quantity,
+      choiceOptionIds: line.choiceOptionIds,
+      extraIds: line.extraIds,
+    })),
+  }), [fulfillment, postalCode, areaId, latitude, longitude, couponCode, lines]);
+
+  useEffect(() => {
+    if (!lines.length) { setQuote(null); setQuoteError(""); return; }
+    const timer = window.setTimeout(() => {
+      api<Quote>("/api/orders/quote", { method: "POST", body: JSON.stringify(quoteBody) })
+        .then((next) => { setQuote(next); setQuoteError(""); })
+        .catch((caught) => { setQuote(null); setQuoteError(caught instanceof Error ? caught.message : "Die Summe konnte nicht berechnet werden."); });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [quoteBody, lines.length]);
+
+  function applyCustomer(customer: DirectoryCustomer) {
+    setCustomerId(customer.id);
+    setName(`${customer.firstName} ${customer.lastName}`.trim());
+    setPhone(customer.phone);
+    setEmail(customer.email);
+    setCustomers([]);
+    const address = customer.addresses[0];
+    if (address && fulfillment === "DELIVERY") applyAddress(address);
+    api<{ orders: Array<{ id: string; orderCode: string; createdAt: string; totalCents: number; status: string; source?: string; archivedAt?: string | null }> }>(`/api/admin/directory/${customer.id}/orders`)
+      .then((result) => setHistory(result.orders))
+      .catch(() => setHistory([]));
+  }
+
+  function applyAddress(address: { street: string; houseNumber?: string; postalCode: string; city: string; extra?: string; latitude?: number | null; longitude?: number | null }) {
+    setStreet(address.street);
+    setHouseNumber(address.houseNumber ?? "");
+    setPostalCode(address.postalCode);
+    setCity(address.city);
+    setExtra(address.extra ?? "");
+    setLatitude(address.latitude ?? null);
+    setLongitude(address.longitude ?? null);
+    setAddresses([]);
+    setMapHits([]);
+  }
+
+  function splitName(value: string) {
+    const parts = value.trim().split(/\s+/).filter(Boolean);
+    return { firstName: parts[0] ?? "", lastName: parts.slice(1).join(" ") || "—" };
+  }
+
+  function addLine() {
+    if (!product || !variant) return;
+    const choiceOptionIds = variant.choiceGroups.map((group) => choices[group.id]).filter(Boolean);
+    setLines((current) => [...current, {
+      key: crypto.randomUUID(),
+      productId: product.id,
+      variantId: variant.id,
+      name: product.name,
+      variantLabel: variant.label,
+      quantity,
+      extraIds,
+      extraNames: variant.extras.filter((extra) => extraIds.includes(extra.id)).map((extra) => extra.name),
+      choiceOptionIds,
+      note: itemNote.trim(),
+    }]);
+    setProduct(null);
+    setProductQuery("");
+    setExtraIds([]);
+    setChoices({});
+    setQuantity(1);
+    setItemNote("");
+  }
+
+  async function saveProfile() {
+    if (!customerId) return;
+    const person = splitName(name);
+    setError("");
+    try {
+      await api(`/api/admin/directory/${customerId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ ...person, phone, email }),
+      });
+      setSuccess("Kundendaten wurden gespeichert.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Die Kundendaten wurden nicht gespeichert.");
+    }
+  }
+
+  async function submit() {
+    const person = splitName(name);
+    if (!person.firstName || phone.trim().length < 6 || !lines.length) {
+      setError("Name, Telefonnummer und mindestens ein Produkt sind erforderlich.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const order = await api<{ orderCode: string }>(`/api/admin/phone-orders`, {
+        method: "POST",
+        body: JSON.stringify({
+          idempotencyKey: key,
+          source,
+          fulfillment,
+          postalCode: fulfillment === "DELIVERY" ? postalCode.trim() : "",
+          deliveryAreaId: fulfillment === "DELIVERY" ? areaId : undefined,
+          latitude: fulfillment === "DELIVERY" ? latitude ?? undefined : undefined,
+          longitude: fulfillment === "DELIVERY" ? longitude ?? undefined : undefined,
+          couponCode: couponCode.trim() || undefined,
+          customer: { ...person, phone: phone.trim(), email: email.trim() },
+          address: fulfillment === "DELIVERY"
+            ? { street: street.trim(), houseNumber: houseNumber.trim(), extra: extra.trim(), postalCode: postalCode.trim(), city: city.trim(), latitude: latitude ?? undefined, longitude: longitude ?? undefined }
+            : { street: "", postalCode: "", city: "" },
+          notes,
+          paymentMethod,
+          items: lines.map((line) => ({
+            productId: line.productId,
+            variantId: line.variantId,
+            quantity: line.quantity,
+            choiceOptionIds: line.choiceOptionIds,
+            extraIds: line.extraIds,
+            note: line.note,
+          })),
+        }),
+      });
+      setSuccess(`Bestellung ${order.orderCode} wurde erstellt. Der Bon geht an den vorhandenen Drucker.`);
+      setLines([]);
+      setNotes("");
+      setCouponCode("");
+      setQuote(null);
+      setKey(crypto.randomUUID());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Die Bestellung wurde nicht erstellt.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(20rem,0.9fr)]">
+      <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-4">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setSource("PHONE")} className={`rounded-lg px-3 py-2 text-sm ${source === "PHONE" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Telefon</button>
+          <button type="button" onClick={() => setSource("WALK_IN")} className={`rounded-lg px-3 py-2 text-sm ${source === "WALK_IN" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Vor Ort</button>
+          <button type="button" onClick={() => setFulfillment("DELIVERY")} className={`rounded-lg px-3 py-2 text-sm ${fulfillment === "DELIVERY" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Lieferung</button>
+          <button type="button" onClick={() => setFulfillment("PICKUP")} className={`rounded-lg px-3 py-2 text-sm ${fulfillment === "PICKUP" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Abholung</button>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-sm">Name
+            <input value={name} onChange={(event) => { setName(event.target.value); setCustomerId(null); }} className={field} autoComplete="off" />
+          </label>
+          <label className="text-sm">Telefonnummer
+            <input value={phone} onChange={(event) => setPhone(event.target.value)} className={field} />
+          </label>
+          <label className="text-sm">E-Mail
+            <input value={email} onChange={(event) => setEmail(event.target.value)} className={field} />
+          </label>
+          <label className="text-sm">Straße / Adresse
+            <input value={street} onChange={(event) => { setStreet(event.target.value); setLatitude(null); setLongitude(null); }} className={field} autoComplete="off" />
+          </label>
+        </div>
+        {customers.length ? (
+          <ul className="rounded-lg border border-neutral-200">
+            {customers.map((customer) => (
+              <li key={customer.id}>
+                <button type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => applyCustomer(customer)}>
+                  <span className="font-medium">{customer.firstName} {customer.lastName}</span>
+                  <span className="mt-0.5 block text-neutral-500">{customer.phone} {customer.email ? `· ${customer.email}` : ""} {customer.addresses[0] ? `· ${customer.addresses[0].street} ${customer.addresses[0].houseNumber}, ${customer.addresses[0].postalCode} ${customer.addresses[0].city}` : ""}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {fulfillment === "DELIVERY" ? (
+          <div className="grid gap-3 sm:grid-cols-4">
+            <label className="text-sm">Hausnr. <input value={houseNumber} onChange={(event) => setHouseNumber(event.target.value)} className={field} /></label>
+            <label className="text-sm">PLZ <input value={postalCode} onChange={(event) => setPostalCode(event.target.value)} className={field} /></label>
+            <label className="text-sm sm:col-span-2">Ort <input value={city} onChange={(event) => setCity(event.target.value)} className={field} /></label>
+            <label className="text-sm sm:col-span-4">Zusatz <input value={extra} onChange={(event) => setExtra(event.target.value)} className={field} /></label>
+          </div>
+        ) : null}
+        {addresses.length ? (
+          <ul className="rounded-lg border border-neutral-200">
+            {addresses.map((address) => (
+              <li key={`${address.street}-${address.houseNumber}-${address.postalCode}`} className="border-b border-neutral-100 px-3 py-2 text-sm last:border-0">
+                <button type="button" className="text-left" onClick={() => applyAddress(address)}>
+                  {address.street} {address.houseNumber}, {address.postalCode} {address.city}
+                  <span className="ml-2 text-neutral-500">{address.orders} Bestellungen</span>
+                </button>
+                {address.customers.length ? (
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {address.customers.map((customer) => (
+                      <button key={customer.id} type="button" className="rounded border border-neutral-200 px-2 py-1" onClick={() => applyCustomer({ id: customer.id, firstName: customer.firstName, lastName: customer.lastName, phone: customer.phone, email: "", addresses: [{ id: `${address.street}-${address.postalCode}`, street: address.street, houseNumber: address.houseNumber, postalCode: address.postalCode, city: address.city, extra: address.extra, latitude: address.latitude, longitude: address.longitude }] })}>{customer.firstName} {customer.lastName}</button>
+                    ))}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {mapHits.length ? (
+          <ul className="rounded-lg border border-neutral-200">
+            {mapHits.map((hit) => (
+              <li key={hit.id}>
+                <button type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => applyAddress(hit)}>{hit.label}</button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {fulfillment === "DELIVERY" && areas.length > 1 ? (
+          <label className="text-sm">Liefergebiet
+            <select value={areaId} onChange={(event) => setAreaId(event.target.value)} className={field}>
+              {areas.map((area) => <option key={area.id} value={area.id}>{area.locality}</option>)}
+            </select>
+          </label>
+        ) : null}
+        {customerId ? <button type="button" onClick={() => void saveProfile()} className="text-sm text-[#C8102E]">Geänderte Kundendaten speichern</button> : null}
+        {history.length ? (
+          <div className="text-sm">
+            <p className="font-medium">Bisherige Bestellungen</p>
+            <ul className="mt-1 space-y-1 text-neutral-600">
+              {history.slice(0, 6).map((order) => (
+                <li key={order.id}>{order.orderCode} · {new Date(order.createdAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })} · {formatEuro(order.totalCents)}{order.archivedAt ? " · archiviert" : ""}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        <div>
+          <label className="text-sm">Produkt
+            <input value={productQuery} onChange={(event) => setProductQuery(event.target.value)} placeholder="Name eingeben" className={field} />
+          </label>
+          {products.length ? (
+            <ul className="mt-2 rounded-lg border border-neutral-200">
+              {products.map((item) => (
+                <li key={item.id}>
+                  <button type="button" className="flex w-full justify-between px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => {
+                    api<ProductDetail>(`/api/admin/phone-orders/products/${item.id}`).then((next) => {
+                      setProduct(next);
+                      setVariantId(next.variants[0]?.id ?? "");
+                      setProducts([]);
+                      setProductQuery(next.name);
+                    }).catch((caught) => setError(caught instanceof Error ? caught.message : "Produkt nicht gefunden."));
+                  }}>
+                    <span>{item.name}</span><span>{formatEuro(item.minPriceCents)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {product && variant ? (
+            <div className="mt-3 space-y-2 rounded-lg border border-neutral-200 p-3">
+              <label className="text-sm">Größe
+                <select value={variant.id} onChange={(event) => { setVariantId(event.target.value); setExtraIds([]); setChoices({}); }} className={field}>
+                  {product.variants.map((item) => <option key={item.id} value={item.id}>{item.label} {item.detail} · {formatEuro(item.priceCents)}</option>)}
+                </select>
+              </label>
+              {variant.choiceGroups.map((group) => (
+                <label key={group.id} className="text-sm">{group.name}
+                  <select value={choices[group.id] ?? ""} onChange={(event) => setChoices((current) => ({ ...current, [group.id]: event.target.value }))} className={field}>
+                    <option value="">{group.required ? "Bitte wählen" : "Keine"}</option>
+                    {group.options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                  </select>
+                </label>
+              ))}
+              {variant.extras.length ? (
+                <div className="flex flex-wrap gap-2 text-sm">
+                  {variant.extras.map((item) => (
+                    <label key={item.id} className="flex items-center gap-2 rounded border border-neutral-200 px-2 py-1">
+                      <input type="checkbox" checked={extraIds.includes(item.id)} onChange={(event) => setExtraIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
+                      {item.name} {formatEuro(item.priceCents)}
+                    </label>
+                  ))}
+                </div>
+              ) : null}
+              <div className="flex gap-2">
+                <label className="text-sm">Menge <input type="number" min={1} max={50} value={quantity} onChange={(event) => setQuantity(Number(event.target.value) || 1)} className="mt-1 w-20 rounded-lg border border-neutral-200 px-2 py-2" /></label>
+                <label className="flex-1 text-sm">Hinweis <input value={itemNote} onChange={(event) => setItemNote(event.target.value)} className={field} /></label>
+              </div>
+              <button type="button" onClick={addLine} className="rounded-lg bg-[#1C1F22] px-3 py-2 text-sm text-white">Hinzufügen</button>
+            </div>
+          ) : null}
+        </div>
+      </section>
+      <section className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4">
+        <h2 className="font-medium">Bestellung</h2>
+        {lines.map((line) => (
+          <div key={line.key} className="flex items-start justify-between gap-3 border-b border-neutral-100 pb-2 text-sm">
+            <div>
+              <p>{line.quantity} × {line.name} · {line.variantLabel}</p>
+              {line.extraNames.length ? <p className="text-neutral-500">{line.extraNames.join(", ")}</p> : null}
+              {line.note ? <p className="text-neutral-500">{line.note}</p> : null}
+              <label className="mt-1 block text-neutral-500">Menge
+                <input type="number" min={1} max={50} value={line.quantity} onChange={(event) => setLines((current) => current.map((item) => item.key === line.key ? { ...item, quantity: Number(event.target.value) || 1 } : item))} className="ml-2 w-16 rounded border border-neutral-200 px-2 py-1" />
+              </label>
+            </div>
+            <button type="button" className="text-[#C8102E]" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>Entfernen</button>
+          </div>
+        ))}
+        {!lines.length ? <p className="text-sm text-neutral-500">Noch keine Produkte.</p> : null}
+        <label className="text-sm">Aktionsgutschein <input value={couponCode} onChange={(event) => setCouponCode(event.target.value)} className={field} /></label>
+        <label className="text-sm">Hinweis zur Bestellung <input value={notes} onChange={(event) => setNotes(event.target.value)} className={field} /></label>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setPaymentMethod("CASH")} className={`rounded-lg px-3 py-2 text-sm ${paymentMethod === "CASH" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Barzahlung</button>
+          {paypalOn ? <button type="button" onClick={() => setPaymentMethod("PAYPAL")} className={`rounded-lg px-3 py-2 text-sm ${paymentMethod === "PAYPAL" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>PayPal</button> : null}
+        </div>
+        {quote ? (
+          <div className="text-sm">
+            <p>Zwischensumme {formatEuro(quote.subtotalCents)}</p>
+            <p>Rabatt {formatEuro(quote.discountCents)} {quote.couponSummary ?? ""}</p>
+            <p>Lieferung {formatEuro(quote.deliveryFeeCents)}</p>
+            <p className="mt-1 font-medium">Summe {formatEuro(quote.totalCents)}</p>
+          </div>
+        ) : null}
+        {quoteError ? <p className="text-sm text-[#C8102E]">{quoteError}</p> : null}
+        {error ? <p className="text-sm text-[#C8102E]">{error}</p> : null}
+        {success ? <p className="text-sm text-green-800">{success}</p> : null}
+        <button type="button" disabled={busy || !lines.length} onClick={() => void submit()} className="w-full rounded-lg bg-[#C8102E] px-3 py-3 text-sm font-medium text-white disabled:opacity-40">
+          {busy ? "Wird erstellt…" : "Bestellung erstellen"}
+        </button>
+      </section>
+    </div>
+  );
+}

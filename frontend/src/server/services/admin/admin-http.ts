@@ -3,10 +3,25 @@ import { prisma } from "@/server/db/prisma";
 import { HttpError } from "@/server/utils/http";
 import { listAdminNotifications, markAdminNotificationsRead } from "@/server/services/orders/notifications.service";
 import { markPaypalPaymentFailed, verifyPaypalPayment, withPaypalPresentation } from "@/server/services/payments/paypal-manual.service";
-import { collectCashPayment, deleteAdminOrders, deleteAllAdminOrders, presentOrder, updateOrderStatus } from "@/server/services/orders/orders.service";
+import { collectCashPayment, createOrder, deleteAdminOrders, presentOrder, updateOrderStatus } from "@/server/services/orders/orders.service";
+import { orderSchema } from "@/server/services/orders/orders.schema";
+import { ensureOrderArchiveStorage } from "@/server/services/orders/order-archive-schema";
 import { getAnalytics } from "@/server/services/admin/analytics.service";
 import { couponRedemptions, deleteUnusedCoupon, listCoupons, normalizeCouponCode, rethrowCouponWrite } from "@/server/services/admin/coupons.service";
-import { getAdminOrder, listAdminOrders, listDeliveries, type DeliveryQueue } from "@/server/services/admin/order-query";
+import { activeOrderIds, getAdminOrder, listAdminOrders, listDeliveries, type DeliveryQueue } from "@/server/services/admin/order-query";
+import {
+  archiveOrder,
+  archiveOrderDetail,
+  archiveOrderPage,
+  archiveOrdersByIds,
+  archiveUnlocked,
+  assertArchiveAccess,
+  permanentlyDeleteAllArchived,
+  permanentlyDeleteArchived,
+  unlockArchive,
+} from "@/server/services/admin/archive.service";
+import { directoryHistory, searchDirectory, searchDirectoryAddresses, updateDirectoryCustomer } from "@/server/services/customers/customer-directory";
+import { searchStaffProducts, staffProduct } from "@/server/services/admin/phone-catalog";
 import { getReport, reportCsv } from "@/server/services/admin/reports.service";
 import { systemStatus } from "@/server/services/admin/system.service";
 import {
@@ -49,6 +64,7 @@ export type AdminResult = {
   status?: number;
   body: unknown;
   headers?: Record<string, string>;
+  archiveCookie?: { token: string; maxAge: number } | null;
 };
 
 const statusSchema = z.object({
@@ -103,6 +119,8 @@ const orderListQuery = z.object({
   q: z.string().trim().max(80).optional(),
   status: z.enum(["PENDING", "ACCEPTED", "REJECTED", "PREPARING", "OUT_FOR_DELIVERY", "READY_FOR_PICKUP", "COMPLETED", "CANCELLED"]).optional(),
   fulfillment: z.enum(["DELIVERY", "PICKUP"]).optional(),
+  source: z.enum(["WEBSITE", "PHONE", "WALK_IN"]).optional(),
+  paymentMethod: z.enum(["CASH", "PAYPAL", "CARD", "SOFORT"]).optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   sort: z.enum(["newest", "oldest"]).default("newest"),
@@ -183,8 +201,10 @@ export async function handleAdminRequest(input: {
   url: URL;
   body: unknown;
   adminUserId: string;
+  clientKey?: string;
 }): Promise<AdminResult> {
   const { method, path, url, body, adminUserId } = input;
+  await ensureOrderArchiveStorage();
   const q = queryObject(url);
   const join = path.join("/");
 
@@ -192,6 +212,7 @@ export async function handleAdminRequest(input: {
     const start = berlinDayStart();
     // Exclude isolated QA audit orders from business KPIs (notes / idempotency markers).
     const notQa = {
+      archivedAt: null,
       AND: [
         { NOT: { notes: { startsWith: "[PB-QA]" } } },
         { NOT: { idempotencyKey: { startsWith: "pb-qa-" } } },
@@ -298,13 +319,73 @@ export async function handleAdminRequest(input: {
     return { body: { ok: true, deleted: deleted.deleted } };
   }
   if (method === "DELETE" && join === "orders") {
-    const deleted = await deleteAllAdminOrders();
-    return { body: { ok: true, deleted: deleted.deleted } };
+    const parsed = orderListQuery.parse({ ...q, page: "1", pageSize: "20" });
+    const ids = await activeOrderIds(parsed);
+    const archived = await archiveOrdersByIds(ids, adminUserId, "Alle löschen: in das geschützte Archiv verschoben.");
+    return { body: { ok: true, archived: archived.archived } };
   }
   if (method === "DELETE" && path[0] === "orders" && path.length === 2) {
-    const deleted = await deleteAdminOrders([path[1]!]);
-    if (!deleted.deleted) throw new HttpError(404, "Bestellung nicht gefunden.", "NOT_FOUND");
-    return { body: { ok: true, deleted: deleted.deleted } };
+    const archived = await archiveOrder(path[1]!, adminUserId, "Aus der Auftragsliste ins Archiv verschoben.");
+    return { body: { ok: true, archived: archived.archived } };
+  }
+  if (method === "GET" && join === "archive/session") {
+    return { body: { unlocked: await archiveUnlocked(adminUserId) } };
+  }
+  if (method === "POST" && join === "archive/unlock") {
+    const parsed = z.object({ password: z.string().min(1).max(200) }).parse(body);
+    const session = await unlockArchive(adminUserId, parsed.password, input.clientKey ?? `archive-fail:${adminUserId}`);
+    return { body: { unlocked: true }, archiveCookie: { token: session.token, maxAge: session.maxAge } };
+  }
+  if (method === "POST" && join === "archive/lock") {
+    return { body: { unlocked: false }, archiveCookie: null };
+  }
+  if (method === "GET" && join === "archive/orders") {
+    return { body: await archiveOrderPage(adminUserId, orderListQuery.parse(q)) };
+  }
+  if (method === "GET" && path[0] === "archive" && path[1] === "orders" && path.length === 3) {
+    return { body: await archiveOrderDetail(adminUserId, path[2]!) };
+  }
+  if (method === "DELETE" && path[0] === "archive" && path[1] === "orders" && path.length === 3) {
+    await assertArchiveAccess(adminUserId);
+    z.object({ confirm: z.literal(true) }).parse(body);
+    return { body: await permanentlyDeleteArchived([path[2]!], adminUserId) };
+  }
+  if (method === "POST" && join === "archive/orders/purge") {
+    await assertArchiveAccess(adminUserId);
+    const parsed = z.object({ ids: z.array(z.string().min(1)).max(200).optional(), phrase: z.string().optional(), confirm: z.literal(true) }).parse(body);
+    if (parsed.phrase) return { body: await permanentlyDeleteAllArchived(adminUserId, parsed.phrase) };
+    return { body: await permanentlyDeleteArchived(parsed.ids ?? [], adminUserId) };
+  }
+  if (method === "GET" && join === "directory/search") {
+    return { body: { items: await searchDirectory(String(q.q ?? "")) } };
+  }
+  if (method === "GET" && join === "directory/addresses") {
+    return { body: { items: await searchDirectoryAddresses(String(q.q ?? "")) } };
+  }
+  if (method === "PATCH" && path[0] === "directory" && path.length === 2) {
+    const parsed = z.object({
+      firstName: z.string().trim().min(1),
+      lastName: z.string().trim().min(1),
+      phone: z.string().trim().min(6).max(30),
+      email: z.string().trim().max(200).optional().default(""),
+    }).parse(body);
+    return { body: await updateDirectoryCustomer(path[1]!, parsed) };
+  }
+  if (method === "GET" && path[0] === "directory" && path[2] === "orders" && path.length === 3) {
+    return { body: await directoryHistory(path[1]!) };
+  }
+  if (method === "GET" && join === "phone-orders/products") {
+    return { body: { items: await searchStaffProducts(String(q.q ?? "")) } };
+  }
+  if (method === "GET" && path[0] === "phone-orders" && path[1] === "products" && path.length === 3) {
+    return { body: await staffProduct(path[2]!) };
+  }
+  if (method === "POST" && join === "phone-orders") {
+    const parsed = orderSchema.parse(body);
+    if (parsed.source !== "PHONE" && parsed.source !== "WALK_IN") {
+      throw new HttpError(400, "Die Bestellquelle muss Telefon oder Vor-Ort sein.", "SOURCE");
+    }
+    return { status: 201, body: withPaypalPresentation(await createOrder(parsed)) };
   }
   if (method === "POST" && path[0] === "orders" && path[2] === "paypal" && path[3] === "verify") {
     z.object({ verified: z.literal(true) }).parse(body);

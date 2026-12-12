@@ -15,7 +15,7 @@ test("receipt starts with init, Chinese mode off, PC850 and ends with feed and c
   const text = [0x4b, 0x84, 0x73, 0x65, 0x0a];
   const at = bytes.findIndex((_, index) => text.every((value, offset) => bytes[index + offset] === value));
   assert.ok(at > 0, "line text with LF present");
-  assert.deepEqual(bytes.slice(at - 9, at), [0x1b, 0x61, 1, 0x1d, 0x21, 0x11, 0x1b, 0x45, 1]);
+  assert.deepEqual(bytes.slice(at - 9, at), [0x1b, 0x61, 1, 0x1d, 0x21, 0x12, 0x1b, 0x45, 1]);
   assert.deepEqual(bytes.slice(-4), [0x1d, 0x56, 0x42, 0x00]);
 });
 
@@ -23,9 +23,17 @@ test("double-strike is on for the whole receipt and tall lines use double height
   const bytes = [...buildEscPos({ lines: [{ text: "A", tall: true }, { text: "B" }], cut: false })];
   assert.deepEqual(bytes.slice(9, 12), [0x1b, 0x47, 1]);
   const a = bytes.indexOf(0x41);
-  assert.deepEqual(bytes.slice(a - 6, a), [0x1d, 0x21, 0x02, 0x1b, 0x45, 0]);
+  assert.deepEqual(bytes.slice(a - 6, a), [0x1d, 0x21, 0x03, 0x1b, 0x45, 0]);
   const b = bytes.indexOf(0x42);
-  assert.deepEqual(bytes.slice(b - 6, b), [0x1d, 0x21, 0x00, 0x1b, 0x45, 0]);
+  assert.deepEqual(bytes.slice(b - 6, b), [0x1d, 0x21, 0x01, 0x1b, 0x45, 0]);
+});
+
+test("heavy text is printed twice on the same spot", () => {
+  const bytes = [...buildEscPos({ lines: [{ text: "Bar", bold: true, heavy: true }], cut: false })];
+  const word = [0x42, 0x61, 0x72];
+  const at = bytes.findIndex((_, index) => word.every((value, offset) => bytes[index + offset] === value));
+  assert.ok(at > 0);
+  assert.deepEqual(bytes.slice(at, at + 9), [...word, 0x08, 0x08, 0x08, ...word]);
 });
 
 test("cut can be disabled", () => {

@@ -21,6 +21,8 @@ import { promisedAtFor } from "./promise.js";
 import { quoteCoupon, reserveCoupon } from "../admin/coupons.service.js";
 import { assertPaymentReady } from "../payments/payments.service.js";
 import { cartItemSchema, orderSchema, quoteSchema } from "./orders.schema.js";
+import { rememberOrderCustomer } from "../customers/customer-directory.js";
+import { ensureOrderArchiveStorage } from "./order-archive-schema.js";
 import { isQaIdempotencyKey, isQaNotes, QA_NOTES_PREFIX } from "./qa-order.js";
 import {
   cancelPendingPrints,
@@ -165,6 +167,7 @@ export async function quoteOrder(input: z.infer<typeof quoteSchema>) {
 }
 
 export async function createOrder(input: z.infer<typeof orderSchema>, userId?: string) {
+  await ensureOrderArchiveStorage();
   if (input.fulfillment === "DELIVERY" && input.address.street.trim().length < 3) {
     throw new HttpError(400, "Bitte die Lieferstraße angeben.", "ADDRESS");
   }
@@ -235,13 +238,14 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
             customerLastName: input.customer.lastName,
             customerEmail: input.customer.email ? input.customer.email.toLowerCase() : null,
             customerPhone: input.customer.phone,
-            street: input.fulfillment === "DELIVERY" ? input.address.street : restaurant!.street,
+            street: input.fulfillment === "DELIVERY" ? [input.address.street.trim(), input.address.houseNumber?.trim() ?? ""].filter(Boolean).join(" ") : restaurant!.street,
             postalCode: input.fulfillment === "DELIVERY" ? input.address.postalCode : restaurant!.postalCode,
             city: input.fulfillment === "DELIVERY" ? input.address.city : restaurant!.city,
             latitude: input.fulfillment === "DELIVERY" ? latitude ?? null : restaurant!.latitude,
             longitude: input.fulfillment === "DELIVERY" ? longitude ?? null : restaurant!.longitude,
             distanceKm: allowance.distanceKm,
             deliveryAreaId: allowance.areaId,
+            source: input.source ?? "WEBSITE",
             notes: input.notes,
             subtotalCents: priced.subtotalCents,
             discountCents,
@@ -253,7 +257,7 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
             minimumOrderCents: allowance.decision.minimumOrderCents,
             promisedAt,
             items: {
-              create: priced.lines.map((line) => ({
+              create: priced.lines.map((line, index) => ({
                 sku: line.variant.product.sku,
                 productName: line.variant.product.name,
                 variantLabel: line.variant.label,
@@ -265,6 +269,7 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
                 quantity: line.quantity,
                 lineTotalCents: line.priced.lineTotalCents,
                 customizationJson: {
+                  ...(input.items[index]?.note?.trim() ? { note: input.items[index].note.trim() } : {}),
                   choices: line.selectedChoices.map((choice) => ({
                     group: choice.groupName,
                     label: choice.label,
@@ -315,6 +320,20 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
 
     const duplicate = Boolean(input.idempotencyKey && order.trackingTokenHash !== hashToken(trackingToken));
     if (!duplicate) {
+      await rememberOrderCustomer(order.id, {
+        firstName: order.customerFirstName,
+        lastName: order.customerLastName,
+        phone: order.customerPhone,
+        email: order.customerEmail,
+        userId,
+        street: input.fulfillment === "DELIVERY" ? input.address.street : "",
+        houseNumber: input.fulfillment === "DELIVERY" ? input.address.houseNumber : "",
+        extra: input.fulfillment === "DELIVERY" ? input.address.extra : "",
+        postalCode: input.fulfillment === "DELIVERY" ? input.address.postalCode : "",
+        city: input.fulfillment === "DELIVERY" ? input.address.city : "",
+        latitude: input.fulfillment === "DELIVERY" ? latitude ?? null : null,
+        longitude: input.fulfillment === "DELIVERY" ? longitude ?? null : null,
+      });
       const code = orderCode(order.publicNumber);
       const adminNotification = prisma.notification
         .create({
