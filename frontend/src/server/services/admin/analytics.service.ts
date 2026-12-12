@@ -57,7 +57,7 @@ function summaryQuery(start: string, end: string) {
       COUNT(*) FILTER (WHERE o.status::text NOT IN (${excluded}) AND p.status::text = ${collected}) AS "collectedCount",
       COALESCE(SUM(o."totalCents") FILTER (WHERE o.status::text NOT IN (${excluded}) AND COALESCE(p.status::text, 'UNPAID') <> ${collected}), 0) AS "unpaidCents",
       COUNT(*) FILTER (WHERE o.status::text NOT IN (${excluded}) AND COALESCE(p.status::text, 'UNPAID') <> ${collected}) AS "unpaidCount",
-      COUNT(*) FILTER (WHERE o.status::text IN (${openStatuses})) AS "openCount",
+      COUNT(*) FILTER (WHERE o.status::text IN (${openStatuses}) AND o."archivedAt" IS NULL) AS "openCount",
       COUNT(*) FILTER (WHERE o.status::text = 'COMPLETED') AS "completedCount",
       COUNT(*) FILTER (WHERE o.fulfillment::text = 'DELIVERY' AND o.status::text NOT IN (${excluded})) AS "deliveryCount",
       COUNT(*) AS "orderCount"
@@ -213,13 +213,15 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
         COUNT(*) FILTER (WHERE status::text = 'READY_FOR_PICKUP') AS ready,
         COUNT(*) FILTER (WHERE status::text = 'OUT_FOR_DELIVERY') AS delivery
       FROM "Order" o
-      WHERE ${notQa}
+      WHERE o."archivedAt" IS NULL
+        AND ${notQa}
     `,
     prisma.$queryRaw<OrderRow[]>`
       SELECT id, "publicNumber", status::text AS status, fulfillment::text AS fulfillment,
         "customerFirstName", "customerLastName", "customerPhone", "totalCents", "createdAt"
       FROM "Order" o
       WHERE status::text = 'PENDING'
+        AND o."archivedAt" IS NULL
         AND ${notQa}
       ORDER BY "createdAt" DESC
       LIMIT 8
@@ -229,6 +231,7 @@ export async function getAnalytics(input: { preset: RangePreset; from?: string; 
         "customerFirstName", "customerLastName", "customerPhone", "totalCents", "createdAt"
       FROM "Order" o
       WHERE o."createdAt" >= ${currentStart}::timestamp AND o."createdAt" < ${currentEnd}::timestamp
+        AND o."archivedAt" IS NULL
         AND ${notQa}
       ORDER BY o."createdAt" DESC
       LIMIT 8

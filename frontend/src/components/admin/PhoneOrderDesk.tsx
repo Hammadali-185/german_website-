@@ -13,18 +13,6 @@ type DirectoryCustomer = {
   addresses: Array<{ id: string; street: string; houseNumber: string; postalCode: string; city: string; extra: string; latitude: number | null; longitude: number | null }>;
 };
 
-type AddressHit = {
-  street: string;
-  houseNumber: string;
-  postalCode: string;
-  city: string;
-  extra: string;
-  latitude: number | null;
-  longitude: number | null;
-  orders: number;
-  customers: Array<{ id: string; firstName: string; lastName: string; phone: string }>;
-};
-
 type MapHit = { id: string; label: string; street: string; postalCode: string; city: string; latitude: number; longitude: number };
 
 type ProductHit = { id: string; name: string; minPriceCents: number };
@@ -65,6 +53,32 @@ type Quote = {
 
 const field = "mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2";
 
+function splitStreetLine(value: string) {
+  const text = value.trim();
+  const match = text.match(/^(.*\p{L}.*?)\s+(\d+[a-zA-Z]?(?:\s*[-\/]\s*\d+[a-zA-Z]?)?)$/u);
+  if (!match?.[1] || !match[2]) return { street: text, houseNumber: "" };
+  return { street: match[1].trim().replace(/,+$/, "").trim(), houseNumber: match[2].replace(/\s+/g, "") };
+}
+
+function addressText(
+  input: { street?: string; houseNumber?: string; postalCode?: string; city?: string; label?: string },
+  typed = "",
+) {
+  const stored = splitStreetLine(input.street ?? "");
+  const typedParts = splitStreetLine(typed);
+  const road = stored.houseNumber ? stored.street : (input.street ?? "").trim();
+  const sameStreet =
+    Boolean(typedParts.street) &&
+    Boolean(road) &&
+    road.toLowerCase().startsWith(typedParts.street.toLowerCase().slice(0, Math.min(road.length, typedParts.street.length)));
+  const number = (input.houseNumber ?? "").trim() || stored.houseNumber || (sameStreet ? typedParts.houseNumber : "");
+  const name = road || (sameStreet ? typedParts.street : "") || (input.label ?? "").trim();
+  const withNumber = number && name && !name.toLowerCase().endsWith(number.toLowerCase()) ? `${name} ${number}` : name;
+  const place = [input.postalCode, input.city].filter(Boolean).join(" ");
+  if (withNumber && place && withNumber.toLowerCase() !== place.toLowerCase()) return `${withNumber}, ${place}`;
+  return withNumber || place;
+}
+
 export function PhoneOrderDesk() {
   const [source, setSource] = useState<"PHONE" | "WALK_IN">("PHONE");
   const [fulfillment, setFulfillment] = useState<"DELIVERY" | "PICKUP">("DELIVERY");
@@ -79,8 +93,8 @@ export function PhoneOrderDesk() {
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [customerId, setCustomerId] = useState<string | null>(null);
+  const [lookup, setLookup] = useState("");
   const [customers, setCustomers] = useState<DirectoryCustomer[]>([]);
-  const [addresses, setAddresses] = useState<AddressHit[]>([]);
   const [mapHits, setMapHits] = useState<MapHit[]>([]);
   const [areas, setAreas] = useState<Array<{ id: string; locality: string; minimumOrderCents: number; deliveryFeeCents: number | null }>>([]);
   const [areaId, setAreaId] = useState("");
@@ -114,28 +128,34 @@ export function PhoneOrderDesk() {
   }, []);
 
   useEffect(() => {
-    const term = name.trim();
-    if (term.length < 2) { setCustomers([]); return; }
-    const timer = window.setTimeout(() => {
-      api<{ items: DirectoryCustomer[] }>(`/api/admin/directory/search?q=${encodeURIComponent(term)}`)
-        .then((result) => setCustomers(result.items))
-        .catch(() => setCustomers([]));
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [name]);
+    const term = lookup.trim();
+    if (term.length < 1) { setCustomers([]); return; }
+    const controller = new AbortController();
+    api<{ items: DirectoryCustomer[] }>(`/api/admin/directory/search?q=${encodeURIComponent(term)}`, { signal: controller.signal })
+      .then((result) => setCustomers(result.items))
+      .catch((caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === "AbortError") return;
+        setCustomers([]);
+      });
+    return () => controller.abort();
+  }, [lookup]);
 
   useEffect(() => {
     const term = street.trim();
-    if (fulfillment !== "DELIVERY" || term.length < 2) { setAddresses([]); setMapHits([]); return; }
+    if (fulfillment !== "DELIVERY" || term.length < 3) { setMapHits([]); return; }
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      api<{ items: AddressHit[] }>(`/api/admin/directory/addresses?q=${encodeURIComponent(term)}`)
-        .then((result) => setAddresses(result.items))
-        .catch(() => setAddresses([]));
-      api<{ suggestions: MapHit[] }>(`/api/delivery/suggest?q=${encodeURIComponent([term, houseNumber].filter(Boolean).join(" "))}`)
+      api<{ suggestions: MapHit[] }>(`/api/delivery/suggest?q=${encodeURIComponent([term, houseNumber].filter(Boolean).join(" "))}`, { signal: controller.signal })
         .then((result) => setMapHits(result.suggestions ?? []))
-        .catch(() => setMapHits([]));
-    }, 250);
-    return () => window.clearTimeout(timer);
+        .catch((caught: unknown) => {
+          if (caught instanceof DOMException && caught.name === "AbortError") return;
+          setMapHits([]);
+        });
+    }, 80);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [street, houseNumber, fulfillment]);
 
   useEffect(() => {
@@ -189,27 +209,32 @@ export function PhoneOrderDesk() {
   }, [quoteBody, lines.length]);
 
   function applyCustomer(customer: DirectoryCustomer) {
-    setCustomerId(customer.id);
+    setCustomerId(customer.id || null);
     setName(`${customer.firstName} ${customer.lastName}`.trim());
     setPhone(customer.phone);
     setEmail(customer.email);
+    setLookup("");
     setCustomers([]);
-    const address = customer.addresses[0];
-    if (address && fulfillment === "DELIVERY") applyAddress(address);
+    const address = customer.addresses.find((item) => item.street.trim() || item.houseNumber.trim()) ?? customer.addresses[0];
+    if (address) applyAddress(address);
+    if (!customer.id) { setHistory([]); return; }
     api<{ orders: Array<{ id: string; orderCode: string; createdAt: string; totalCents: number; status: string; source?: string; archivedAt?: string | null }> }>(`/api/admin/directory/${customer.id}/orders`)
       .then((result) => setHistory(result.orders))
       .catch(() => setHistory([]));
   }
 
   function applyAddress(address: { street: string; houseNumber?: string; postalCode: string; city: string; extra?: string; latitude?: number | null; longitude?: number | null }) {
-    setStreet(address.street);
-    setHouseNumber(address.houseNumber ?? "");
+    const stored = splitStreetLine(address.street);
+    const number = (address.houseNumber ?? "").trim() || stored.houseNumber;
+    const road = stored.houseNumber ? stored.street : address.street.trim();
+    setStreet(number && road && !road.toLowerCase().endsWith(number.toLowerCase()) ? `${road} ${number}` : road);
+    setHouseNumber(number);
     setPostalCode(address.postalCode);
     setCity(address.city);
     setExtra(address.extra ?? "");
     setLatitude(address.latitude ?? null);
     setLongitude(address.longitude ?? null);
-    setAddresses([]);
+    setLookup("");
     setMapHits([]);
   }
 
@@ -279,7 +304,17 @@ export function PhoneOrderDesk() {
           couponCode: couponCode.trim() || undefined,
           customer: { ...person, phone: phone.trim(), email: email.trim() },
           address: fulfillment === "DELIVERY"
-            ? { street: street.trim(), houseNumber: houseNumber.trim(), extra: extra.trim(), postalCode: postalCode.trim(), city: city.trim(), latitude: latitude ?? undefined, longitude: longitude ?? undefined }
+            ? {
+                street: (houseNumber.trim() && street.trim().toLowerCase().endsWith(houseNumber.trim().toLowerCase())
+                  ? street.trim().slice(0, -houseNumber.trim().length).trim()
+                  : street.trim()) || street.trim(),
+                houseNumber: houseNumber.trim() || splitStreetLine(street).houseNumber,
+                extra: extra.trim(),
+                postalCode: postalCode.trim(),
+                city: city.trim(),
+                latitude: latitude ?? undefined,
+                longitude: longitude ?? undefined,
+              }
             : { street: "", postalCode: "", city: "" },
           notes,
           paymentMethod,
@@ -316,29 +351,29 @@ export function PhoneOrderDesk() {
           <button type="button" onClick={() => setFulfillment("PICKUP")} className={`rounded-lg px-3 py-2 text-sm ${fulfillment === "PICKUP" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Abholung</button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-sm">Name
-            <input value={name} onChange={(event) => { setName(event.target.value); setCustomerId(null); }} className={field} autoComplete="off" />
-          </label>
           <label className="text-sm">Telefonnummer
-            <input value={phone} onChange={(event) => setPhone(event.target.value)} className={field} />
+            <input value={phone} onChange={(event) => { setPhone(event.target.value); setLookup(event.target.value); }} className={field} autoComplete="off" inputMode="tel" />
           </label>
-          <label className="text-sm">E-Mail
-            <input value={email} onChange={(event) => setEmail(event.target.value)} className={field} />
+          <label className="text-sm">Name
+            <input value={name} onChange={(event) => { setName(event.target.value); setCustomerId(null); setLookup(event.target.value); }} className={field} autoComplete="off" />
           </label>
-          <label className="text-sm">Straße / Adresse
-            <input value={street} onChange={(event) => { setStreet(event.target.value); setLatitude(null); setLongitude(null); }} className={field} autoComplete="off" />
+          <label className="text-sm sm:col-span-2">Straße / Adresse
+            <input value={street} onChange={(event) => { setStreet(event.target.value); setLatitude(null); setLongitude(null); setLookup(event.target.value); }} className={field} autoComplete="off" />
           </label>
         </div>
         {customers.length ? (
           <ul className="rounded-lg border border-neutral-200">
-            {customers.map((customer) => (
-              <li key={customer.id}>
-                <button type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => applyCustomer(customer)}>
-                  <span className="font-medium">{customer.firstName} {customer.lastName}</span>
-                  <span className="mt-0.5 block text-neutral-500">{customer.phone} {customer.email ? `· ${customer.email}` : ""} {customer.addresses[0] ? `· ${customer.addresses[0].street} ${customer.addresses[0].houseNumber}, ${customer.addresses[0].postalCode} ${customer.addresses[0].city}` : ""}</span>
-                </button>
-              </li>
-            ))}
+            {customers.map((customer, index) => {
+              const address = customer.addresses.find((item) => item.street.trim() || item.houseNumber.trim());
+              return (
+                <li key={`${customer.id || "order"}-${customer.phone}-${index}`}>
+                  <button type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => applyCustomer(customer)}>
+                    <span className="font-medium">{customer.firstName} {customer.lastName}</span>
+                    <span className="mt-0.5 block text-neutral-500">{[customer.phone, address ? addressText(address) : ""].filter(Boolean).join(" · ")}</span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         ) : null}
         {fulfillment === "DELIVERY" ? (
@@ -349,30 +384,11 @@ export function PhoneOrderDesk() {
             <label className="text-sm sm:col-span-4">Zusatz <input value={extra} onChange={(event) => setExtra(event.target.value)} className={field} /></label>
           </div>
         ) : null}
-        {addresses.length ? (
-          <ul className="rounded-lg border border-neutral-200">
-            {addresses.map((address) => (
-              <li key={`${address.street}-${address.houseNumber}-${address.postalCode}`} className="border-b border-neutral-100 px-3 py-2 text-sm last:border-0">
-                <button type="button" className="text-left" onClick={() => applyAddress(address)}>
-                  {address.street} {address.houseNumber}, {address.postalCode} {address.city}
-                  <span className="ml-2 text-neutral-500">{address.orders} Bestellungen</span>
-                </button>
-                {address.customers.length ? (
-                  <div className="mt-1 flex flex-wrap gap-2">
-                    {address.customers.map((customer) => (
-                      <button key={customer.id} type="button" className="rounded border border-neutral-200 px-2 py-1" onClick={() => applyCustomer({ id: customer.id, firstName: customer.firstName, lastName: customer.lastName, phone: customer.phone, email: "", addresses: [{ id: `${address.street}-${address.postalCode}`, street: address.street, houseNumber: address.houseNumber, postalCode: address.postalCode, city: address.city, extra: address.extra, latitude: address.latitude, longitude: address.longitude }] })}>{customer.firstName} {customer.lastName}</button>
-                    ))}
-                  </div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : null}
         {mapHits.length ? (
           <ul className="rounded-lg border border-neutral-200">
             {mapHits.map((hit) => (
               <li key={hit.id}>
-                <button type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => applyAddress(hit)}>{hit.label}</button>
+                <button type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => applyAddress({ ...hit, houseNumber: splitStreetLine(hit.street).houseNumber || splitStreetLine(street).houseNumber })}>{addressText(hit, street)}</button>
               </li>
             ))}
           </ul>

@@ -133,6 +133,18 @@ export async function rememberOrderCustomer(orderId: string, input: DirectoryInp
   }
 }
 
+/** One background pass. Search must not wait for it. */
+let directoryWarm: Promise<void> | null = null;
+
+function warmDirectory() {
+  if (directoryWarm) return;
+  directoryWarm = backfillDirectory()
+    .then(() => undefined)
+    .catch(() => {
+      directoryWarm = null;
+    });
+}
+
 /** Links recent orders that were saved before the directory existed. Bounded so a search stays fast. */
 export async function backfillDirectory(limit = 40) {
   await ensureOrderArchiveStorage();
@@ -171,26 +183,84 @@ export async function backfillDirectory(limit = 40) {
   }
 }
 
+function phoneNeedles(raw: string) {
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return [];
+  const needles = new Set<string>([digits]);
+  if (digits.startsWith("0") && digits.length > 1) needles.add(`49${digits.slice(1)}`);
+  if (digits.startsWith("49") && digits.length > 2) needles.add(`0${digits.slice(2)}`);
+  return [...needles];
+}
+
 export async function searchDirectory(raw: string) {
   const q = raw.trim().slice(0, 80);
-  if (q.length < 2) return [];
-  await backfillDirectory();
-  const digits = normalizePhoneKey(q) ?? q.replace(/\D/g, "");
-  const customers = await prisma.customer.findMany({
-    where: {
-      OR: [
-        { firstName: { contains: q, mode: "insensitive" } },
-        { lastName: { contains: q, mode: "insensitive" } },
-        { email: { contains: q, mode: "insensitive" } },
-        ...(digits.length >= 2 ? [{ phoneKey: { contains: digits } }, { phone: { contains: digits } }] : []),
-        { addresses: { some: { OR: [{ street: { contains: q, mode: "insensitive" } }, { postalCode: { startsWith: q } }, { city: { contains: q, mode: "insensitive" } }] } } },
-      ],
-    },
-    include: { addresses: { orderBy: { updatedAt: "desc" }, take: 5 } },
-    orderBy: { updatedAt: "desc" },
-    take: 8,
-  });
-  return customers.map((customer) => ({
+  if (q.length < 1) return [];
+  warmDirectory();
+  const needles = phoneNeedles(q);
+  const [firstToken, ...rest] = q.split(/\s+/);
+  const lastToken = rest.join(" ");
+  const text = { contains: q, mode: "insensitive" as const };
+  const [customers, orders] = await Promise.all([
+    prisma.customer.findMany({
+      where: {
+        OR: [
+          { firstName: text },
+          { lastName: text },
+          ...(lastToken
+            ? [{ AND: [{ firstName: { contains: firstToken, mode: "insensitive" as const } }, { lastName: { contains: lastToken, mode: "insensitive" as const } }] }]
+            : []),
+          ...needles.flatMap((digits) => [{ phoneKey: { contains: digits } }, { phone: { contains: digits } }]),
+          {
+            addresses: {
+              some: {
+                OR: [
+                  { street: text },
+                  { houseNumber: text },
+                  { postalCode: { startsWith: q } },
+                  { city: text },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      include: { addresses: { orderBy: { updatedAt: "desc" }, take: 3 } },
+      orderBy: { updatedAt: "desc" },
+      take: 8,
+    }),
+    prisma.order.findMany({
+      where: {
+        NOT: { notes: { startsWith: "[PB-QA]" } },
+        OR: [
+          { customerFirstName: text },
+          { customerLastName: text },
+          { street: text },
+          { city: text },
+          { postalCode: { startsWith: q } },
+          ...needles.map((digits) => ({ customerPhone: { contains: digits } })),
+          ...(lastToken
+            ? [{ AND: [{ customerFirstName: { contains: firstToken, mode: "insensitive" as const } }, { customerLastName: { contains: lastToken, mode: "insensitive" as const } }] }]
+            : []),
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      take: 8,
+      select: {
+        id: true,
+        customerId: true,
+        customerFirstName: true,
+        customerLastName: true,
+        customerPhone: true,
+        customerEmail: true,
+        street: true,
+        postalCode: true,
+        city: true,
+        latitude: true,
+        longitude: true,
+      },
+    }),
+  ]);
+  const items = customers.map((customer) => ({
     id: customer.id,
     firstName: customer.firstName,
     lastName: customer.lastName,
@@ -198,11 +268,42 @@ export async function searchDirectory(raw: string) {
     email: customer.email,
     addresses: customer.addresses,
   }));
+  const known = new Set(items.map((customer) => customer.id));
+  for (const order of orders) {
+    if (order.customerId && known.has(order.customerId)) continue;
+    if (items.length >= 8) break;
+    const id = order.customerId ?? "";
+    if (id && known.has(id)) continue;
+    known.add(id || order.id);
+    items.push({
+      id,
+      firstName: order.customerFirstName,
+      lastName: order.customerLastName,
+      phone: order.customerPhone,
+      email: order.customerEmail ?? "",
+      addresses: order.street
+        ? [{
+            id: order.id,
+            customerId: id,
+            street: order.street,
+            houseNumber: "",
+            postalCode: order.postalCode,
+            city: order.city,
+            extra: "",
+            latitude: order.latitude,
+            longitude: order.longitude,
+            createdAt: new Date(0),
+            updatedAt: new Date(0),
+          }]
+        : [],
+    });
+  }
+  return items;
 }
 
 export async function searchDirectoryAddresses(raw: string) {
   const q = raw.trim().slice(0, 80);
-  if (q.length < 2) return [];
+  if (q.length < 1) return [];
   await ensureOrderArchiveStorage();
   const like = `%${q.replace(/[%_]/g, "")}%`;
   const rows = await prisma.$queryRaw<Array<{
@@ -226,7 +327,8 @@ export async function searchDirectoryAddresses(raw: string) {
     JOIN "Customer" c ON c.id = a."customerId"
     LEFT JOIN "Order" o ON o."customerId" = c.id
       AND lower(o.street) = lower(trim(a.street || ' ' || a."houseNumber"))
-    WHERE a.street ILIKE ${like} OR a."postalCode" ILIKE ${like} OR a.city ILIKE ${like}
+    WHERE a.street ILIKE ${like} OR a."houseNumber" ILIKE ${like} OR a."postalCode" ILIKE ${like} OR a.city ILIKE ${like}
+      OR c."firstName" ILIKE ${like} OR c."lastName" ILIKE ${like} OR c.phone ILIKE ${like}
     GROUP BY a.id, c.id
     ORDER BY COUNT(DISTINCT o.id) DESC, a."updatedAt" DESC
     LIMIT 8
