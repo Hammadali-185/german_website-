@@ -13,7 +13,25 @@ type DirectoryCustomer = {
   addresses: Array<{ id: string; street: string; houseNumber: string; postalCode: string; city: string; extra: string; latitude: number | null; longitude: number | null }>;
 };
 
+type AddressHit = {
+  street: string;
+  houseNumber: string;
+  postalCode: string;
+  city: string;
+  extra: string;
+  latitude: number | null;
+  longitude: number | null;
+  orders: number;
+  customers: Array<{ id: string; firstName: string; lastName: string; phone: string }>;
+};
+
 type MapHit = { id: string; label: string; street: string; postalCode: string; city: string; latitude: number; longitude: number };
+
+function sameAddressQuery(value: string, query: string) {
+  const hay = value.toLowerCase().replace(/\s+/g, " ").trim();
+  const needle = query.toLowerCase().replace(/\s+/g, " ").trim();
+  return hay.includes(needle);
+}
 
 type ProductHit = { id: string; name: string; minPriceCents: number };
 type ProductDetail = {
@@ -95,7 +113,9 @@ export function PhoneOrderDesk() {
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [lookup, setLookup] = useState("");
   const [customers, setCustomers] = useState<DirectoryCustomer[]>([]);
-  const [mapHits, setMapHits] = useState<MapHit[]>([]);
+  const [addressPool, setAddressPool] = useState<AddressHit[]>([]);
+  const [mapPool, setMapPool] = useState<MapHit[]>([]);
+  const [addressOpen, setAddressOpen] = useState(false);
   const [areas, setAreas] = useState<Array<{ id: string; locality: string; minimumOrderCents: number; deliveryFeeCents: number | null }>>([]);
   const [areaId, setAreaId] = useState("");
   const [productQuery, setProductQuery] = useState("");
@@ -140,23 +160,37 @@ export function PhoneOrderDesk() {
     return () => controller.abort();
   }, [lookup]);
 
+  const streetQuery = street.trim();
+  const addressPrefix = streetQuery.slice(0, 1).toLowerCase();
+  const visibleAddresses = useMemo(() => {
+    if (!addressOpen || !streetQuery) return [];
+    return addressPool.filter((item) => sameAddressQuery(`${item.street} ${item.houseNumber} ${item.postalCode} ${item.city}`, streetQuery)).slice(0, 20);
+  }, [addressOpen, addressPool, streetQuery]);
+  const visibleMap = useMemo(() => {
+    if (!addressOpen || !streetQuery) return [];
+    const seen = new Set(visibleAddresses.map((item) => `${item.street} ${item.houseNumber}`.toLowerCase()));
+    return mapPool
+      .filter((hit) => sameAddressQuery(`${hit.street} ${hit.label} ${hit.postalCode} ${hit.city}`, streetQuery))
+      .filter((hit) => !seen.has(hit.street.toLowerCase()))
+      .slice(0, 8);
+  }, [addressOpen, mapPool, streetQuery, visibleAddresses]);
+
   useEffect(() => {
-    const term = street.trim();
-    if (fulfillment !== "DELIVERY" || term.length < 3) { setMapHits([]); return; }
+    if (!addressPrefix) { setAddressPool([]); setMapPool([]); return; }
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      api<{ suggestions: MapHit[] }>(`/api/delivery/suggest?q=${encodeURIComponent([term, houseNumber].filter(Boolean).join(" "))}`, { signal: controller.signal })
-        .then((result) => setMapHits(result.suggestions ?? []))
-        .catch((caught: unknown) => {
-          if (caught instanceof DOMException && caught.name === "AbortError") return;
-          setMapHits([]);
-        });
-    }, 80);
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [street, houseNumber, fulfillment]);
+    const ignore = (caught: unknown) => caught instanceof DOMException && caught.name === "AbortError";
+    api<{ items: AddressHit[] }>(`/api/admin/directory/addresses?q=${encodeURIComponent(addressPrefix)}`, { signal: controller.signal })
+      .then((result) => setAddressPool(result.items))
+      .catch((caught: unknown) => { if (!ignore(caught)) setAddressPool([]); });
+    if (fulfillment === "DELIVERY") {
+      api<{ suggestions: MapHit[] }>(`/api/delivery/suggest?q=${encodeURIComponent(addressPrefix)}`, { signal: controller.signal })
+        .then((result) => setMapPool(result.suggestions ?? []))
+        .catch((caught: unknown) => { if (!ignore(caught)) setMapPool([]); });
+    } else {
+      setMapPool([]);
+    }
+    return () => controller.abort();
+  }, [addressPrefix, fulfillment]);
 
   useEffect(() => {
     const term = productQuery.trim();
@@ -235,7 +269,7 @@ export function PhoneOrderDesk() {
     setLatitude(address.latitude ?? null);
     setLongitude(address.longitude ?? null);
     setLookup("");
-    setMapHits([]);
+    setAddressOpen(false);
   }
 
   function splitName(value: string) {
@@ -358,7 +392,7 @@ export function PhoneOrderDesk() {
             <input value={name} onChange={(event) => { setName(event.target.value); setCustomerId(null); setLookup(event.target.value); }} className={field} autoComplete="off" />
           </label>
           <label className="text-sm sm:col-span-2">Straße / Adresse
-            <input value={street} onChange={(event) => { setStreet(event.target.value); setLatitude(null); setLongitude(null); setLookup(event.target.value); }} className={field} autoComplete="off" />
+            <input value={street} onChange={(event) => { setStreet(event.target.value); setLatitude(null); setLongitude(null); setLookup(event.target.value); setAddressOpen(true); }} className={field} autoComplete="off" />
           </label>
         </div>
         {customers.length ? (
@@ -384,9 +418,32 @@ export function PhoneOrderDesk() {
             <label className="text-sm sm:col-span-4">Zusatz <input value={extra} onChange={(event) => setExtra(event.target.value)} className={field} /></label>
           </div>
         ) : null}
-        {mapHits.length ? (
+        {visibleAddresses.length ? (
           <ul className="rounded-lg border border-neutral-200">
-            {mapHits.map((hit) => (
+            {visibleAddresses.map((item) => (
+              <li key={`${item.street}-${item.houseNumber}-${item.postalCode}-${item.city}`}>
+                <button type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => {
+                  const person = item.customers[0];
+                  if (person) {
+                    applyCustomer({
+                      id: person.id,
+                      firstName: person.firstName,
+                      lastName: person.lastName,
+                      phone: person.phone,
+                      email: "",
+                      addresses: [{ id: `${item.street}-${item.postalCode}`, street: item.street, houseNumber: item.houseNumber, postalCode: item.postalCode, city: item.city, extra: item.extra, latitude: item.latitude, longitude: item.longitude }],
+                    });
+                    return;
+                  }
+                  applyAddress(item);
+                }}>{addressText(item)}</button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {visibleMap.length ? (
+          <ul className="rounded-lg border border-neutral-200">
+            {visibleMap.map((hit) => (
               <li key={hit.id}>
                 <button type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => applyAddress({ ...hit, houseNumber: splitStreetLine(hit.street).houseNumber || splitStreetLine(street).houseNumber })}>{addressText(hit, street)}</button>
               </li>

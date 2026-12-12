@@ -3,7 +3,7 @@
 import { api } from "@/lib/api";
 import { distanceKm, OUTSIDE_DELIVERY_RADIUS_MESSAGE, withinDeliveryRadius, type GeoPoint } from "@pizzablitz/shared";
 import { MapPin, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export type AddressSuggestion = {
   id: string;
@@ -33,38 +33,62 @@ export function AddressLookup({ shop, selected, onSelect, onClear }: Props) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
+  const [pool, setPool] = useState<AddressSuggestion[]>([]);
+  const [poolPrefix, setPoolPrefix] = useState("");
+  const [refined, setRefined] = useState<AddressSuggestion[]>([]);
+  const trimmed = query.trim();
+  const prefix = trimmed.slice(0, 1).toLowerCase();
+  const suggestions = useMemo(() => {
+    const needle = trimmed.toLowerCase();
+    if (!needle) return [];
+    const matches = (item: AddressSuggestion) => `${item.label} ${item.detail} ${item.street} ${item.postalCode} ${item.city}`.toLowerCase().includes(needle);
+    const fromPrefix = pool.filter(matches);
+    return fromPrefix.length ? fromPrefix : refined.filter(matches);
+  }, [pool, refined, trimmed]);
 
   useEffect(() => {
-    if (selected || query.trim().length < 2) {
-      setSuggestions([]);
+    if (selected || prefix.length < 1) {
+      setPool([]);
+      setPoolPrefix("");
       setLoading(false);
       return;
     }
-    let cancelled = false;
+    if (poolPrefix === prefix) return;
+    const controller = new AbortController();
     setLoading(true);
-    const handle = window.setTimeout(() => {
-      setError("");
-      api<{ suggestions: AddressSuggestion[] }>(`/api/delivery/suggest?q=${encodeURIComponent(query.trim())}`)
-        .then((data) => {
-          if (cancelled) return;
-          setSuggestions(data.suggestions);
-          setOpen(true);
-        })
-        .catch((caught) => {
-          if (cancelled) return;
-          setSuggestions([]);
-          setError(caught instanceof Error ? caught.message : "Adressvorschläge sind gerade nicht verfügbar.");
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
-    }, 300);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(handle);
-    };
-  }, [query, selected]);
+    setError("");
+    api<{ suggestions: AddressSuggestion[] }>(`/api/delivery/suggest?q=${encodeURIComponent(prefix)}`, { signal: controller.signal })
+      .then((data) => {
+        setPool(data.suggestions);
+        setPoolPrefix(prefix);
+        setOpen(true);
+      })
+      .catch((caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === "AbortError") return;
+        setPool([]);
+        setError(caught instanceof Error ? caught.message : "Adressvorschläge sind gerade nicht verfügbar.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [prefix, selected, poolPrefix]);
+
+  useEffect(() => {
+    const needle = trimmed.toLowerCase();
+    const prefixHit = pool.some((item) => `${item.label} ${item.detail} ${item.street} ${item.postalCode} ${item.city}`.toLowerCase().includes(needle));
+    if (selected || trimmed.length < 2 || prefixHit) { setRefined([]); return; }
+    const controller = new AbortController();
+    api<{ suggestions: AddressSuggestion[] }>(`/api/delivery/suggest?q=${encodeURIComponent(trimmed)}`, { signal: controller.signal })
+      .then((data) => {
+        setRefined(data.suggestions);
+        setOpen(true);
+      })
+      .catch((caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === "AbortError") return;
+      });
+    return () => controller.abort();
+  }, [trimmed, selected, pool]);
 
   useEffect(() => {
     function close(event: MouseEvent) {
@@ -110,7 +134,9 @@ export function AddressLookup({ shop, selected, onSelect, onClear }: Props) {
             className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center text-mute"
             onClick={() => {
               setQuery("");
-              setSuggestions([]);
+              setPool([]);
+              setPoolPrefix("");
+              setRefined([]);
               setOpen(false);
               setError("");
               onClear();
@@ -129,7 +155,7 @@ export function AddressLookup({ shop, selected, onSelect, onClear }: Props) {
       ) : null}
       {loading ? <p className="mt-2 text-sm text-mute">Suche Adressen…</p> : null}
       {error ? <p className="mt-2 text-sm text-brand">{error}</p> : null}
-      {open && !selected && !loading && query.trim().length >= 2 && suggestions.length === 0 && !error ? (
+      {open && !selected && !loading && trimmed.length >= 1 && suggestions.length === 0 && !error ? (
         <p className="mt-2 text-sm text-brand">Diese Adresse konnte nicht gefunden werden. Bitte einen Vorschlag mit Straße und Ort wählen.</p>
       ) : null}
       {open && !selected && suggestions.length > 0 ? (

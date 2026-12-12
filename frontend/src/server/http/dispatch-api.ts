@@ -209,7 +209,7 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
   }
 
   if (method === "GET" && join === "delivery/suggest") {
-    const query = z.string().trim().min(2).max(120).parse(req.nextUrl.searchParams.get("q") ?? "");
+    const query = z.string().trim().min(1).max(120).parse(req.nextUrl.searchParams.get("q") ?? "");
     return json({ suggestions: await suggestAddresses(query) });
   }
 

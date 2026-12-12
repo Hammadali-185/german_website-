@@ -301,38 +301,22 @@ export async function searchDirectory(raw: string) {
   return items;
 }
 
-export async function searchDirectoryAddresses(raw: string) {
-  const q = raw.trim().slice(0, 80);
-  if (q.length < 1) return [];
-  await ensureOrderArchiveStorage();
-  const like = `%${q.replace(/[%_]/g, "")}%`;
-  const rows = await prisma.$queryRaw<Array<{
-    street: string;
-    houseNumber: string;
-    postalCode: string;
-    city: string;
-    extra: string;
-    latitude: number | null;
-    longitude: number | null;
-    orders: number;
-    customerId: string | null;
-    customerFirstName: string | null;
-    customerLastName: string | null;
-    customerPhone: string | null;
-  }>>`
-    SELECT a.street, a."houseNumber", a."postalCode", a.city, a.extra, a.latitude, a.longitude,
-      COUNT(DISTINCT o.id)::int AS orders,
-      c.id AS "customerId", c."firstName" AS "customerFirstName", c."lastName" AS "customerLastName", c.phone AS "customerPhone"
-    FROM "CustomerAddress" a
-    JOIN "Customer" c ON c.id = a."customerId"
-    LEFT JOIN "Order" o ON o."customerId" = c.id
-      AND lower(o.street) = lower(trim(a.street || ' ' || a."houseNumber"))
-    WHERE a.street ILIKE ${like} OR a."houseNumber" ILIKE ${like} OR a."postalCode" ILIKE ${like} OR a.city ILIKE ${like}
-      OR c."firstName" ILIKE ${like} OR c."lastName" ILIKE ${like} OR c.phone ILIKE ${like}
-    GROUP BY a.id, c.id
-    ORDER BY COUNT(DISTINCT o.id) DESC, a."updatedAt" DESC
-    LIMIT 8
-  `;
+type AddressRow = {
+  street: string;
+  houseNumber: string;
+  postalCode: string;
+  city: string;
+  extra: string;
+  latitude: number | null;
+  longitude: number | null;
+  orders: number;
+  customerId: string | null;
+  customerFirstName: string | null;
+  customerLastName: string | null;
+  customerPhone: string | null;
+};
+
+function groupAddresses(rows: AddressRow[]) {
   const grouped = new Map<string, {
     street: string;
     houseNumber: string;
@@ -369,6 +353,71 @@ export async function searchDirectoryAddresses(raw: string) {
     grouped.set(key, current);
   }
   return [...grouped.values()];
+}
+
+/** Every saved street for one letter. Further letters are filtered in the browser, so this runs once. */
+async function addressesForLetter(letter: string) {
+  const prefix = `${letter.replace(/[%_]/g, "")}%`;
+  const [saved, ordered] = await Promise.all([
+    prisma.$queryRaw<AddressRow[]>`
+      SELECT a.street, a."houseNumber", a."postalCode", a.city, a.extra, a.latitude, a.longitude,
+        0::int AS orders,
+        c.id AS "customerId", c."firstName" AS "customerFirstName", c."lastName" AS "customerLastName", c.phone AS "customerPhone"
+      FROM "CustomerAddress" a
+      JOIN "Customer" c ON c.id = a."customerId"
+      WHERE a.street ILIKE ${prefix} OR a.city ILIKE ${prefix} OR a."postalCode" ILIKE ${prefix}
+      ORDER BY a.street ASC, a."houseNumber" ASC
+      LIMIT 120
+    `,
+    prisma.$queryRaw<AddressRow[]>`
+      SELECT o.street, '' AS "houseNumber", o."postalCode", o.city, '' AS extra, o.latitude, o.longitude,
+        0::int AS orders,
+        o."customerId", o."customerFirstName", o."customerLastName", o."customerPhone"
+      FROM "Order" o
+      WHERE o.fulfillment::text = 'DELIVERY'
+        AND o.street ILIKE ${prefix}
+        AND NOT (o.notes LIKE '[PB-QA]%')
+      ORDER BY o."createdAt" DESC
+      LIMIT 120
+    `,
+  ]);
+  return groupAddresses([...saved, ...ordered]).slice(0, 120);
+}
+
+export async function searchDirectoryAddresses(raw: string) {
+  const q = raw.trim().slice(0, 80);
+  if (q.length < 1) return [];
+  await ensureOrderArchiveStorage();
+  if (q.length === 1) return addressesForLetter(q);
+  const like = `%${q.replace(/[%_]/g, "")}%`;
+  const rows = await prisma.$queryRaw<Array<{
+    street: string;
+    houseNumber: string;
+    postalCode: string;
+    city: string;
+    extra: string;
+    latitude: number | null;
+    longitude: number | null;
+    orders: number;
+    customerId: string | null;
+    customerFirstName: string | null;
+    customerLastName: string | null;
+    customerPhone: string | null;
+  }>>`
+    SELECT a.street, a."houseNumber", a."postalCode", a.city, a.extra, a.latitude, a.longitude,
+      COUNT(DISTINCT o.id)::int AS orders,
+      c.id AS "customerId", c."firstName" AS "customerFirstName", c."lastName" AS "customerLastName", c.phone AS "customerPhone"
+    FROM "CustomerAddress" a
+    JOIN "Customer" c ON c.id = a."customerId"
+    LEFT JOIN "Order" o ON o."customerId" = c.id
+      AND lower(o.street) = lower(trim(a.street || ' ' || a."houseNumber"))
+    WHERE a.street ILIKE ${like} OR a."houseNumber" ILIKE ${like} OR a."postalCode" ILIKE ${like} OR a.city ILIKE ${like}
+      OR c."firstName" ILIKE ${like} OR c."lastName" ILIKE ${like} OR c.phone ILIKE ${like}
+    GROUP BY a.id, c.id
+    ORDER BY COUNT(DISTINCT o.id) DESC, a."updatedAt" DESC
+    LIMIT 40
+  `;
+  return groupAddresses(rows);
 }
 
 export async function updateDirectoryCustomer(id: string, input: { firstName: string; lastName: string; phone: string; email?: string | null }) {
