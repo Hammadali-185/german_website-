@@ -71,6 +71,14 @@ type Quote = {
 
 const field = "mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2";
 
+function skuMatches(sku: string, typed: string) {
+  const norm = (value: string) => {
+    const match = value.trim().toLowerCase().match(/^0*(\d+)([a-z])?$/);
+    return match ? `${Number(match[1])}${match[2] ?? ""}` : value.trim().toLowerCase();
+  };
+  return norm(sku) === norm(typed);
+}
+
 function splitStreetLine(value: string) {
   const text = value.trim();
   const match = text.match(/^(.*\p{L}.*?)\s+(\d+[a-zA-Z]?(?:\s*[-\/]\s*\d+[a-zA-Z]?)?)$/u);
@@ -123,6 +131,7 @@ export function PhoneOrderDesk() {
   const [productLookup, setProductLookup] = useState(0);
   const [products, setProducts] = useState<ProductHit[]>([]);
   const handledProduct = useRef("");
+  const commitProduct = useRef(false);
   const lookupDelay = useRef(350);
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [variantId, setVariantId] = useState("");
@@ -253,15 +262,21 @@ export function PhoneOrderDesk() {
     const timer = window.setTimeout(() => {
       api<{ items: ProductHit[]; exactId: string | null }>(`/api/admin/phone-orders/products?q=${encodeURIComponent(term)}`, { signal: controller.signal })
         .then((result) => {
-          if (!result.exactId) {
+          const commit = commitProduct.current;
+          commitProduct.current = false;
+          const typed = commit
+            ? result.items.find((item) => skuMatches(item.sku, term)) ?? (result.items.length === 1 ? result.items[0] : undefined)
+            : undefined;
+          const chosenId = result.exactId ?? typed?.id ?? null;
+          if (!chosenId) {
             setProducts(result.items);
-            setProductNote(menuNumber && !result.items.length ? "Keine Speise mit dieser Nummer." : "");
+            setProductNote(menuNumber && !result.items.length ? "Keine Speise mit dieser Nummer." : commit && result.items.length ? "Bitte die genaue Nummer wählen." : "");
             return;
           }
-          if (handledProduct.current === `${term}:${result.exactId}`) return;
-          handledProduct.current = `${term}:${result.exactId}`;
+          if (handledProduct.current === `${term}:${chosenId}`) return;
+          handledProduct.current = `${term}:${chosenId}`;
           setProducts([]);
-          return api<ProductDetail>(`/api/admin/phone-orders/products/${result.exactId}`, { signal: controller.signal }).then(placeProduct);
+          return api<ProductDetail>(`/api/admin/phone-orders/products/${chosenId}`, { signal: controller.signal }).then(placeProduct);
         })
         .catch((caught: unknown) => {
           if (caught instanceof DOMException && caught.name === "AbortError") return;
@@ -389,6 +404,60 @@ export function PhoneOrderDesk() {
     }
   }
 
+  function resetForm() {
+    setSource("PHONE");
+    setFulfillment("DELIVERY");
+    setName("");
+    setPhone("");
+    setEmail("");
+    setStreet("");
+    setHouseNumber("");
+    setPostalCode("");
+    setCity("");
+    setExtra("");
+    setLatitude(null);
+    setLongitude(null);
+    setCustomerId(null);
+    setLookup("");
+    setCustomers([]);
+    setAddressPool([]);
+    setMapPool([]);
+    setAddressOpen(false);
+    setAreas([]);
+    setAreaId("");
+    setProductQuery("");
+    setProductNote("");
+    setProducts([]);
+    handledProduct.current = "";
+    commitProduct.current = false;
+    setProduct(null);
+    setVariantId("");
+    setExtraIds([]);
+    setChoices({});
+    setQuantity(1);
+    setItemNote("");
+    setLines([]);
+    setCouponCode("");
+    setPaymentMethod("CASH");
+    setNotes("");
+    setQuote(null);
+    setQuoteError("");
+    setError("");
+    setSuccess("");
+    setHistory([]);
+    setKey(crypto.randomUUID());
+  }
+
+  function takeProduct(id: string) {
+    handledProduct.current = "";
+    commitProduct.current = false;
+    setProducts([]);
+    setProductQuery("");
+    api<ProductDetail>(`/api/admin/phone-orders/products/${id}`)
+      .then(placeProduct)
+      .catch((caught) => setProductNote(caught instanceof Error ? caught.message : "Produkt nicht gefunden."));
+  }
+
   async function submit() {
     const person = splitName(name);
     if (!person.firstName || phone.trim().length < 6 || !lines.length) {
@@ -436,7 +505,7 @@ export function PhoneOrderDesk() {
           })),
         }),
       });
-      setSuccess(`Bestellung ${order.orderCode} wurde erstellt. Der Bon geht an den vorhandenen Drucker.`);
+      setSuccess(`Bestellung ${order.orderCode} wurde gespeichert. Der Bon geht an den Drucker.`);
       setLines([]);
       setNotes("");
       setCouponCode("");
@@ -457,6 +526,7 @@ export function PhoneOrderDesk() {
           <button type="button" onClick={() => setSource("WALK_IN")} className={`rounded-lg px-3 py-2 text-sm ${source === "WALK_IN" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Vor Ort</button>
           <button type="button" onClick={() => setFulfillment("DELIVERY")} className={`rounded-lg px-3 py-2 text-sm ${fulfillment === "DELIVERY" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Lieferung</button>
           <button type="button" onClick={() => setFulfillment("PICKUP")} className={`rounded-lg px-3 py-2 text-sm ${fulfillment === "PICKUP" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Abholung</button>
+          <button type="button" onClick={resetForm} className="ml-auto rounded-lg border border-neutral-300 px-3 py-2 text-sm">Neu</button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">Telefonnummer
@@ -546,12 +616,19 @@ export function PhoneOrderDesk() {
           <label className="text-sm">Produkt
             <input
               value={productQuery}
-              onChange={(event) => { handledProduct.current = ""; setProductQuery(event.target.value); }}
+              onChange={(event) => { handledProduct.current = ""; commitProduct.current = false; setProductQuery(event.target.value); }}
               onKeyDown={(event) => {
                 if (event.key !== "Enter") return;
                 event.preventDefault();
                 const term = productQuery.trim();
                 if (!term) return;
+                const exact = products.find((item) => skuMatches(item.sku, term));
+                const only = products.length === 1 ? products[0] : undefined;
+                if (exact || only) {
+                  takeProduct((exact ?? only)!.id);
+                  return;
+                }
+                commitProduct.current = true;
                 handledProduct.current = "";
                 lookupDelay.current = 0;
                 setProductQuery(term);
@@ -648,7 +725,7 @@ export function PhoneOrderDesk() {
         {error ? <p className="text-sm text-[#C8102E]">{error}</p> : null}
         {success ? <p className="text-sm text-green-800">{success}</p> : null}
         <button type="button" disabled={busy || !lines.length} onClick={() => void submit()} className="w-full rounded-lg bg-[#C8102E] px-3 py-3 text-sm font-medium text-white disabled:opacity-40">
-          {busy ? "Wird erstellt…" : "Bestellung erstellen"}
+          {busy ? "Wird gespeichert…" : "Speichern und drucken"}
         </button>
       </section>
     </div>
