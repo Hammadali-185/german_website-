@@ -215,11 +215,38 @@ export function PhoneOrderDesk() {
     };
   }, [addressQuery, fulfillment]);
 
-  function placeProduct(next: ProductDetail) {
+  function appendProduct(next: ProductDetail, chosen: ProductDetail["variants"][number]) {
+    const choiceOptionIds = chosen.choiceGroups
+      .map((group) => (group.required ? group.options[0]?.id : ""))
+      .filter((id): id is string => Boolean(id));
+    setLines((current) => [...current, {
+      key: crypto.randomUUID(),
+      productId: next.id,
+      variantId: chosen.id,
+      name: next.name,
+      variantLabel: chosen.label,
+      quantity: 1,
+      extraIds: [],
+      extraNames: [],
+      choiceOptionIds,
+      note: "",
+    }]);
+    setProduct(null);
+    setVariantId("");
+    setExtraIds([]);
+    setChoices({});
+    setQuantity(1);
+    setItemNote("");
+    setProducts([]);
+    setProductQuery("");
+    setProductNote(`${next.name} wurde hinzugefügt.`);
+  }
+
+  function placeProduct(next: ProductDetail, commit = false) {
     const nextVariant = next.variants[0];
     if (!nextVariant) return;
     const required = nextVariant.choiceGroups.some((group) => group.required);
-    if (next.variants.length > 1 || required) {
+    if (!commit && (next.variants.length > 1 || required)) {
       const defaults: Record<string, string> = {};
       for (const group of nextVariant.choiceGroups) {
         const first = group.options[0]?.id;
@@ -234,22 +261,7 @@ export function PhoneOrderDesk() {
       setProductNote(next.variants.length > 1 ? `${next.name}: Größe wählen, dann hinzufügen.` : `${next.name}: Auswahl prüfen, dann hinzufügen.`);
       return;
     }
-    setLines((current) => [...current, {
-      key: crypto.randomUUID(),
-      productId: next.id,
-      variantId: nextVariant.id,
-      name: next.name,
-      variantLabel: nextVariant.label,
-      quantity: 1,
-      extraIds: [],
-      extraNames: [],
-      choiceOptionIds: [],
-      note: "",
-    }]);
-    setProduct(null);
-    setProducts([]);
-    setProductQuery("");
-    setProductNote(`${next.name} wurde hinzugefügt.`);
+    appendProduct(next, nextVariant);
   }
 
   useEffect(() => {
@@ -276,7 +288,7 @@ export function PhoneOrderDesk() {
           if (handledProduct.current === `${term}:${chosenId}`) return;
           handledProduct.current = `${term}:${chosenId}`;
           setProducts([]);
-          return api<ProductDetail>(`/api/admin/phone-orders/products/${chosenId}`, { signal: controller.signal }).then(placeProduct);
+          return api<ProductDetail>(`/api/admin/phone-orders/products/${chosenId}`, { signal: controller.signal }).then((detail) => placeProduct(detail, commit));
         })
         .catch((caught: unknown) => {
           if (caught instanceof DOMException && caught.name === "AbortError") return;
@@ -448,13 +460,13 @@ export function PhoneOrderDesk() {
     setKey(crypto.randomUUID());
   }
 
-  function takeProduct(id: string) {
+  function takeProduct(id: string, commit = false) {
     handledProduct.current = "";
     commitProduct.current = false;
     setProducts([]);
     setProductQuery("");
     api<ProductDetail>(`/api/admin/phone-orders/products/${id}`)
-      .then(placeProduct)
+      .then((detail) => placeProduct(detail, commit))
       .catch((caught) => setProductNote(caught instanceof Error ? caught.message : "Produkt nicht gefunden."));
   }
 
@@ -621,11 +633,14 @@ export function PhoneOrderDesk() {
                 if (event.key !== "Enter") return;
                 event.preventDefault();
                 const term = productQuery.trim();
-                if (!term) return;
+                if (!term) {
+                  if (product) addLine();
+                  return;
+                }
                 const exact = products.find((item) => skuMatches(item.sku, term));
                 const only = products.length === 1 ? products[0] : undefined;
                 if (exact || only) {
-                  takeProduct((exact ?? only)!.id);
+                  takeProduct((exact ?? only)!.id, true);
                   return;
                 }
                 commitProduct.current = true;
