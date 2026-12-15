@@ -155,17 +155,22 @@ export function PhoneOrderDesk() {
     const term = lookup.trim();
     if (term.length < 1) { setCustomers([]); return; }
     const controller = new AbortController();
-    api<{ items: DirectoryCustomer[] }>(`/api/admin/directory/search?q=${encodeURIComponent(term)}`, { signal: controller.signal })
-      .then((result) => setCustomers(result.items))
-      .catch((caught: unknown) => {
-        if (caught instanceof DOMException && caught.name === "AbortError") return;
-        setCustomers([]);
-      });
-    return () => controller.abort();
+    const timer = window.setTimeout(() => {
+      api<{ items: DirectoryCustomer[] }>(`/api/admin/directory/search?q=${encodeURIComponent(term)}`, { signal: controller.signal })
+        .then((result) => setCustomers(result.items))
+        .catch((caught: unknown) => {
+          if (caught instanceof DOMException && caught.name === "AbortError") return;
+          setCustomers([]);
+        });
+    }, 200);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [lookup]);
 
   const streetQuery = street.trim();
-  const addressPrefix = streetQuery.slice(0, 1).toLowerCase();
+  const addressQuery = streetQuery.length >= 2 ? streetQuery : streetQuery.slice(0, 1).toLowerCase();
   const visibleAddresses = useMemo(() => {
     if (!addressOpen || !streetQuery) return [];
     return addressPool.filter((item) => sameAddressQuery(`${item.street} ${item.houseNumber} ${item.postalCode} ${item.city}`, streetQuery)).slice(0, 20);
@@ -180,21 +185,26 @@ export function PhoneOrderDesk() {
   }, [addressOpen, mapPool, streetQuery, visibleAddresses]);
 
   useEffect(() => {
-    if (!addressPrefix) { setAddressPool([]); setMapPool([]); return; }
+    if (!addressQuery) { setAddressPool([]); setMapPool([]); return; }
     const controller = new AbortController();
     const ignore = (caught: unknown) => caught instanceof DOMException && caught.name === "AbortError";
-    api<{ items: AddressHit[] }>(`/api/admin/directory/addresses?q=${encodeURIComponent(addressPrefix)}`, { signal: controller.signal })
-      .then((result) => setAddressPool(result.items))
-      .catch((caught: unknown) => { if (!ignore(caught)) setAddressPool([]); });
-    if (fulfillment === "DELIVERY") {
-      api<{ suggestions: MapHit[] }>(`/api/delivery/suggest?q=${encodeURIComponent(addressPrefix)}`, { signal: controller.signal })
-        .then((result) => setMapPool(result.suggestions ?? []))
-        .catch((caught: unknown) => { if (!ignore(caught)) setMapPool([]); });
-    } else {
-      setMapPool([]);
-    }
-    return () => controller.abort();
-  }, [addressPrefix, fulfillment]);
+    const timer = window.setTimeout(() => {
+      api<{ items: AddressHit[] }>(`/api/admin/directory/addresses?q=${encodeURIComponent(addressQuery)}`, { signal: controller.signal })
+        .then((result) => setAddressPool(result.items))
+        .catch((caught: unknown) => { if (!ignore(caught)) setAddressPool([]); });
+      if (fulfillment === "DELIVERY") {
+        api<{ suggestions: MapHit[] }>(`/api/delivery/suggest?q=${encodeURIComponent(addressQuery)}`, { signal: controller.signal })
+          .then((result) => setMapPool(result.suggestions ?? []))
+          .catch((caught: unknown) => { if (!ignore(caught)) setMapPool([]); });
+      } else {
+        setMapPool([]);
+      }
+    }, addressQuery.length >= 2 ? 250 : 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [addressQuery, fulfillment]);
 
   function placeProduct(next: ProductDetail) {
     const nextVariant = next.variants[0];
