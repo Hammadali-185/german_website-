@@ -375,7 +375,7 @@ export async function handleAdminRequest(input: {
     return { body: await directoryHistory(path[1]!) };
   }
   if (method === "GET" && join === "phone-orders/products") {
-    return { body: { items: await searchStaffProducts(String(q.q ?? "")) } };
+    return { body: await searchStaffProducts(String(q.q ?? "")) };
   }
   if (method === "GET" && path[0] === "phone-orders" && path[1] === "products" && path.length === 3) {
     return { body: await staffProduct(path[2]!) };

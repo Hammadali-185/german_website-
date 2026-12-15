@@ -2,7 +2,7 @@
 
 import { api } from "@/lib/api";
 import { formatEuro } from "@/lib/format";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type DirectoryCustomer = {
   id: string;
@@ -33,7 +33,7 @@ function sameAddressQuery(value: string, query: string) {
   return hay.includes(needle);
 }
 
-type ProductHit = { id: string; name: string; minPriceCents: number };
+type ProductHit = { id: string; sku: string; name: string; minPriceCents: number };
 type ProductDetail = {
   id: string;
   name: string;
@@ -119,7 +119,11 @@ export function PhoneOrderDesk() {
   const [areas, setAreas] = useState<Array<{ id: string; locality: string; minimumOrderCents: number; deliveryFeeCents: number | null }>>([]);
   const [areaId, setAreaId] = useState("");
   const [productQuery, setProductQuery] = useState("");
+  const [productNote, setProductNote] = useState("");
+  const [productLookup, setProductLookup] = useState(0);
   const [products, setProducts] = useState<ProductHit[]>([]);
+  const handledProduct = useRef("");
+  const lookupDelay = useRef(350);
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [variantId, setVariantId] = useState("");
   const [extraIds, setExtraIds] = useState<string[]>([]);
@@ -192,16 +196,76 @@ export function PhoneOrderDesk() {
     return () => controller.abort();
   }, [addressPrefix, fulfillment]);
 
+  function placeProduct(next: ProductDetail) {
+    const nextVariant = next.variants[0];
+    if (!nextVariant) return;
+    const required = nextVariant.choiceGroups.some((group) => group.required);
+    if (next.variants.length > 1 || required) {
+      const defaults: Record<string, string> = {};
+      for (const group of nextVariant.choiceGroups) {
+        const first = group.options[0]?.id;
+        if (group.required && first) defaults[group.id] = first;
+      }
+      setProduct(next);
+      setVariantId(nextVariant.id);
+      setChoices(defaults);
+      setExtraIds([]);
+      setProducts([]);
+      setProductQuery("");
+      setProductNote(next.variants.length > 1 ? `${next.name}: Größe wählen, dann hinzufügen.` : `${next.name}: Auswahl prüfen, dann hinzufügen.`);
+      return;
+    }
+    setLines((current) => [...current, {
+      key: crypto.randomUUID(),
+      productId: next.id,
+      variantId: nextVariant.id,
+      name: next.name,
+      variantLabel: nextVariant.label,
+      quantity: 1,
+      extraIds: [],
+      extraNames: [],
+      choiceOptionIds: [],
+      note: "",
+    }]);
+    setProduct(null);
+    setProducts([]);
+    setProductQuery("");
+    setProductNote(`${next.name} wurde hinzugefügt.`);
+  }
+
   useEffect(() => {
     const term = productQuery.trim();
-    if (term.length < 2) { setProducts([]); return; }
+    const menuNumber = /^0*\d+[a-zA-Z]?$/.test(term);
+    if (!term || (!menuNumber && term.length < 2)) { setProducts([]); return; }
+    const controller = new AbortController();
+    const delay = lookupDelay.current;
+    lookupDelay.current = 350;
     const timer = window.setTimeout(() => {
-      api<{ items: ProductHit[] }>(`/api/admin/phone-orders/products?q=${encodeURIComponent(term)}`)
-        .then((result) => setProducts(result.items))
-        .catch(() => setProducts([]));
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [productQuery]);
+      api<{ items: ProductHit[]; exactId: string | null }>(`/api/admin/phone-orders/products?q=${encodeURIComponent(term)}`, { signal: controller.signal })
+        .then((result) => {
+          if (!result.exactId) {
+            setProducts(result.items);
+            setProductNote(menuNumber && !result.items.length ? "Keine Speise mit dieser Nummer." : "");
+            return;
+          }
+          if (handledProduct.current === `${term}:${result.exactId}`) return;
+          handledProduct.current = `${term}:${result.exactId}`;
+          setProducts([]);
+          return api<ProductDetail>(`/api/admin/phone-orders/products/${result.exactId}`, { signal: controller.signal }).then(placeProduct);
+        })
+        .catch((caught: unknown) => {
+          if (caught instanceof DOMException && caught.name === "AbortError") return;
+          setProducts([]);
+          setProductNote(caught instanceof Error ? caught.message : "Produkt nicht gefunden.");
+        });
+    }, delay);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+    // placeProduct only writes state for the number that was just typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productQuery, productLookup]);
 
   useEffect(() => {
     if (fulfillment !== "DELIVERY" || postalCode.trim().length < 4) { setAreas([]); return; }
@@ -470,13 +534,29 @@ export function PhoneOrderDesk() {
         ) : null}
         <div>
           <label className="text-sm">Produkt
-            <input value={productQuery} onChange={(event) => setProductQuery(event.target.value)} placeholder="Name eingeben" className={field} />
+            <input
+              value={productQuery}
+              onChange={(event) => { handledProduct.current = ""; setProductQuery(event.target.value); }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                const term = productQuery.trim();
+                if (!term) return;
+                handledProduct.current = "";
+                lookupDelay.current = 0;
+                setProductQuery(term);
+                setProductLookup((current) => current + 1);
+              }}
+              placeholder="Name oder Nummer, z. B. 102"
+              className={field}
+            />
           </label>
+          {productNote ? <p className={`mt-2 text-sm ${productNote.startsWith("Keine") || productNote.includes("nicht") ? "text-[#C8102E]" : "text-neutral-600"}`}>{productNote}</p> : null}
           {products.length ? (
             <ul className="mt-2 rounded-lg border border-neutral-200">
               {products.map((item) => (
                 <li key={item.id}>
-                  <button type="button" className="flex w-full justify-between px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => {
+                  <button type="button" className="flex w-full justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => {
                     api<ProductDetail>(`/api/admin/phone-orders/products/${item.id}`).then((next) => {
                       setProduct(next);
                       setVariantId(next.variants[0]?.id ?? "");
@@ -484,7 +564,7 @@ export function PhoneOrderDesk() {
                       setProductQuery(next.name);
                     }).catch((caught) => setError(caught instanceof Error ? caught.message : "Produkt nicht gefunden."));
                   }}>
-                    <span>{item.name}</span><span>{formatEuro(item.minPriceCents)}</span>
+                    <span>Nr. {item.sku} · {item.name}</span><span>{formatEuro(item.minPriceCents)}</span>
                   </button>
                 </li>
               ))}
