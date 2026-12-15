@@ -11,6 +11,8 @@ export type ReceiptLine = {
   tall?: boolean;
   /** Printed twice on the same spot so the strokes are heavier than normal bold. */
   heavy?: boolean;
+  /** Normal height and tight leading. Used for the delivery address so it stays short and dark. */
+  compact?: boolean;
   /** When set, the printer bolds only these pieces. `text` is their joined value. */
   parts?: Array<{ text: string; bold?: boolean; heavy?: boolean }>;
 };
@@ -359,6 +361,24 @@ function totalRow(label: string, cents: number, width: number): string[] {
   return [...wrapText(label, width), value.padStart(width)];
 }
 
+/** Name, street, place and phone on successive lines, like the shop slip: no blank gaps, black strokes. */
+function addressBlock(invoice: InvoiceView, width: number, delivery: boolean): ReceiptLine[] {
+  const customer = invoice.customerJson ?? {};
+  const place = [customer.postalCode, customer.city].filter(Boolean).join(" ");
+  const phone = customer.phone?.trim();
+  const rows = [
+    invoice.customerName || "Gast",
+    ...(delivery && customer.street?.trim() ? [customer.street.trim()] : []),
+    ...(delivery && place ? [place] : []),
+    ...(phone ? [`Tel.: ${phone}`] : []),
+  ];
+  return [
+    { text: "" },
+    { text: delivery ? "An / Lieferung" : "Kunde", bold: true, heavy: true, compact: true },
+    ...rows.flatMap((text) => plain(text, width, { heavy: true, compact: true })),
+  ];
+}
+
 function section(title: string, width: number, body: string[]): ReceiptLine[] {
   if (!body.length) return [];
   const indented = body.flatMap((text) => wrapText(text, width - 2).map((line) => ({ text: `  ${line}` })));
@@ -390,14 +410,7 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper, i
   const notes = customer.notes?.trim();
   body.push(...section("Anweisungen", width, notes ? notes.split(/\r?\n/).filter((part) => part.trim()) : []));
 
-  const customerPlace = [customer.postalCode, customer.city].filter(Boolean).join(" ");
-  body.push(
-    ...section(delivery ? "Lieferadresse" : "Kunde", width, [
-      invoice.customerName || "Gast",
-      ...(delivery && customer.street ? [customer.street] : []),
-      ...(delivery && customerPlace ? [customerPlace] : []),
-    ]),
-  );
+  body.push(...addressBlock(invoice, width, delivery));
 
   body.push(rule(width));
   body.push(...tableHeader(width).map((text) => ({ text })));
@@ -424,7 +437,7 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper, i
 
 /** Body text prints at double height (same column count) so it reads like the shop's larger order slips. */
 function bigger(lines: ReceiptLine[]): ReceiptLine[] {
-  return lines.map((line) => (line.double || !line.text || /^-+$/.test(line.text) ? line : { ...line, tall: true }));
+  return lines.map((line) => (line.double || line.compact || !line.text || /^-+$/.test(line.text) ? line : { ...line, tall: true }));
 }
 
 /** Thermal print in normal weight is thin and pale; every line goes out emphasized. */

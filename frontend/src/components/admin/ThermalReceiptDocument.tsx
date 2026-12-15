@@ -20,7 +20,7 @@ export function ThermalReceiptDocument({
       {receipt.lines.map((line, index) => (
         <div
           key={index}
-          className={["line", line.double ? "double" : line.tall ? "tall" : "", !line.parts?.length && line.bold ? "bold" : "", !line.parts?.length && line.heavy ? "heavy" : ""].filter(Boolean).join(" ")}
+          className={["line", line.compact ? "compact" : "", line.double ? "double" : line.tall ? "tall" : "", !line.parts?.length && line.bold ? "bold" : "", !line.parts?.length && line.heavy ? "heavy" : ""].filter(Boolean).join(" ")}
           style={{ textAlign: line.align ?? "left" }}
         >
           {line.parts?.length

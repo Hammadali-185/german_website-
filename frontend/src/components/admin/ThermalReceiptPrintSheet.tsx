@@ -41,6 +41,14 @@ export function ThermalReceiptPrintSheet({
     .thermal-receipt .bold { font-weight: 700; }
     .thermal-receipt .heavy { font-weight: 900; -webkit-text-stroke: 0.7px #000; paint-order: stroke fill; }
     .thermal-receipt .tall { transform: scaleY(2); transform-origin: top; margin-bottom: 1.2em; }
+    .thermal-receipt .compact {
+      transform: none;
+      margin: 0;
+      line-height: 1.05;
+      font-weight: 900;
+      -webkit-text-stroke: 0.6px #000;
+      paint-order: stroke fill;
+    }
     .thermal-receipt .double { font-size: 2em; }
     @media print {
       .no-print, header, footer, #pb-boot, [data-intro] { display: none !important; }

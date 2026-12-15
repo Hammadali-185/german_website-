@@ -28,6 +28,18 @@ test("double-strike is on for the whole receipt and tall lines use double height
   assert.deepEqual(bytes.slice(b - 6, b), [0x1d, 0x21, 0x01, 0x1b, 0x45, 0]);
 });
 
+test("compact address lines use tight spacing and normal height", () => {
+  const bytes = [...buildEscPos({ lines: [{ text: "A", tall: true }, { text: "Georg", compact: true, bold: true, heavy: true }, { text: "B", tall: true }], cut: false })];
+  const georg = [0x47, 0x65, 0x6f, 0x72, 0x67];
+  const at = bytes.findIndex((_, index) => georg.every((value, offset) => bytes[index + offset] === value));
+  assert.ok(at > 0);
+  assert.deepEqual(bytes.slice(at - 12, at - 9), [0x1b, 0x33, 26]);
+  assert.deepEqual(bytes.slice(at - 6, at), [0x1d, 0x21, 0x01, 0x1b, 0x45, 1]);
+  const after = bytes.indexOf(0x42, at + georg.length);
+  const restore = bytes.findIndex((value, index) => index > at && value === 0x1b && bytes[index + 1] === 0x32);
+  assert.ok(restore > at && restore < after);
+});
+
 test("heavy text is printed twice on the same spot", () => {
   const bytes = [...buildEscPos({ lines: [{ text: "Bar", bold: true, heavy: true }], cut: false })];
   const word = [0x42, 0x61, 0x72];

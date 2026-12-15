@@ -67,7 +67,14 @@ export function buildEscPos(receipt, { codePage = CODE_PAGE_PC850, feedLines = 4
     ESC, 0x32, // default line spacing
     ESC, 0x47, 1, // double-strike: darker strokes on thin thermal print
   ];
+  let tight = false;
   for (const line of receipt.lines ?? []) {
+    const nextTight = Boolean(line.compact);
+    if (nextTight !== tight) {
+      // 26 dots sits the address lines against each other. The rest of the slip keeps the default gap.
+      out.push(ESC, nextTight ? 0x33 : 0x32, ...(nextTight ? [26] : []));
+      tight = nextTight;
+    }
     const align = line.align === "center" ? 1 : line.align === "right" ? 2 : 0;
     out.push(ESC, 0x61, align);
     out.push(GS, 0x21, sizeByte(line));

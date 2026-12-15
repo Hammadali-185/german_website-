@@ -86,7 +86,9 @@ describe("thermal receipt lines", () => {
     expect(zahlart?.parts?.find((part) => part.text.startsWith("Zahlart:"))?.bold).toBeUndefined();
     expect(buildThermalReceipt(invoice, "ROLL_80").lines.find((line) => line.text === "Auftragsdaten")?.heavy).toBe(true);
     expect(text).toMatch(/^Anweisungen\n {2}Bitte klingeln - 2\. Stock, Tür links$/m);
-    expect(text).toMatch(/^Lieferadresse\n {2}Jörg Maßmann\n {2}Hauptstraße 2\n {2}76684 Östringen$/m);
+    expect(text).toMatch(/^An \/ Lieferung\nJörg Maßmann\nHauptstraße 2\n76684 Östringen\nTel\.: 0176 1234567$/m);
+    const address = buildThermalReceipt(invoice, "ROLL_80").lines.filter((line) => line.compact);
+    expect(address.every((line) => line.heavy && !line.tall)).toBe(true);
     expect(text).toContain("34,00€");
   });
 
@@ -166,7 +168,8 @@ describe("thermal receipt lines", () => {
     const receipt = buildThermalReceipt(invoice, "ROLL_80");
     expect(receipt.lines.every((line) => line.bold)).toBe(true);
     expect(receipt.lines.find((line) => line.text.startsWith("Pizza Spezial"))?.tall).toBe(true);
-    expect(receipt.lines.find((line) => line.text === "  Jörg Maßmann")?.tall).toBe(true);
+    expect(receipt.lines.find((line) => line.text === "Jörg Maßmann")?.tall).toBeUndefined();
+    expect(receipt.lines.find((line) => line.text === "Jörg Maßmann")?.compact).toBe(true);
     expect(receipt.lines.find((line) => line.text === "Kuhngasse 1")?.tall).toBeUndefined();
     expect(receipt.lines.find((line) => line.text === "Pizza Blitz")?.double).toBe(true);
   });
@@ -203,7 +206,7 @@ describe("thermal receipt lines", () => {
     );
     const text = pickup.lines.map((line) => line.text).join("\n");
     expect(text).toContain("ABHOLUNG");
-    expect(text).toMatch(/^Kunde\n {2}Jörg Maßmann$/m);
+    expect(text).toMatch(/^Kunde\nJörg Maßmann\nTel\.: 0176 1234567$/m);
     expect(text).not.toContain("Hauptstraße 2");
     expect(text).not.toContain("Liefergebühr");
   });
