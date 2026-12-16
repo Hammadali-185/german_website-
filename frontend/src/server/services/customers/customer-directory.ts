@@ -449,7 +449,7 @@ export async function directoryHistory(id: string) {
   const customer = await prisma.customer.findUnique({ where: { id } });
   if (!customer) throw new HttpError(404, "Kunde nicht gefunden.", "NOT_FOUND");
   const orders = await prisma.order.findMany({
-    where: { customerId: id },
+    where: { customerId: id, archivedAt: null },
     include: {
       items: true,
       payment: true,

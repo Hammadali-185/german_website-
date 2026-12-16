@@ -57,6 +57,8 @@ type Line = {
   extraIds: string[];
   extraNames: string[];
   choiceOptionIds: string[];
+  choiceNames: string[];
+  discountPercent: 0 | 5 | 10 | 15 | 20;
   note: string;
 };
 
@@ -67,7 +69,28 @@ type Quote = {
   deliveryFeeCents: number;
   totalCents: number;
   minimumOrderCents: number;
+  lines?: Array<{ originalUnitPriceCents: number; unitPriceCents: number; quantity: number; lineTotalCents: number }>;
 };
+
+function staffUnitCents(cents: number, percent: number) {
+  if (!percent) return cents;
+  return Math.round((cents * (100 - percent)) / 100);
+}
+
+function phoneBill(quote: Quote, lines: Line[]) {
+  const rows = quote.lines ?? [];
+  if (rows.length !== lines.length) {
+    return { subtotal: quote.subtotalCents, discount: 0, delivery: quote.deliveryFeeCents, total: quote.subtotalCents + quote.deliveryFeeCents };
+  }
+  const charged = lines.map((line, index) => {
+    const row = rows[index]!;
+    const unit = line.discountPercent ? staffUnitCents(row.originalUnitPriceCents, line.discountPercent) : row.unitPriceCents;
+    return { charged: unit * row.quantity, original: row.originalUnitPriceCents * row.quantity };
+  });
+  const subtotal = charged.reduce((sum, row) => sum + row.charged, 0);
+  const discount = charged.reduce((sum, row) => sum + (row.original - row.charged), 0);
+  return { subtotal, discount, delivery: quote.deliveryFeeCents, total: subtotal + quote.deliveryFeeCents };
+}
 
 const field = "mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2";
 
@@ -140,7 +163,6 @@ export function PhoneOrderDesk() {
   const [quantity, setQuantity] = useState(1);
   const [itemNote, setItemNote] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
-  const [couponCode, setCouponCode] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "PAYPAL">("CASH");
   const [paypalOn, setPaypalOn] = useState(false);
   const [notes, setNotes] = useState("");
@@ -229,6 +251,8 @@ export function PhoneOrderDesk() {
       extraIds: [],
       extraNames: [],
       choiceOptionIds,
+      choiceNames: chosen.choiceGroups.flatMap((group) => (group.required && group.options[0]?.label ? [group.options[0].label] : [])),
+      discountPercent: 0,
       note: "",
     }]);
     setProduct(null);
@@ -323,15 +347,15 @@ export function PhoneOrderDesk() {
     deliveryAreaId: fulfillment === "DELIVERY" ? areaId || undefined : undefined,
     latitude: fulfillment === "DELIVERY" && latitude != null ? latitude : undefined,
     longitude: fulfillment === "DELIVERY" && longitude != null ? longitude : undefined,
-    couponCode: couponCode.trim() || undefined,
     items: lines.map((line) => ({
       productId: line.productId,
       variantId: line.variantId,
       quantity: line.quantity,
       choiceOptionIds: line.choiceOptionIds,
       extraIds: line.extraIds,
+      discountPercent: line.discountPercent,
     })),
-  }), [fulfillment, postalCode, areaId, latitude, longitude, couponCode, lines]);
+  }), [fulfillment, postalCode, areaId, latitude, longitude, lines]);
 
   useEffect(() => {
     if (!lines.length) { setQuote(null); setQuoteError(""); return; }
@@ -391,6 +415,11 @@ export function PhoneOrderDesk() {
       extraIds,
       extraNames: variant.extras.filter((extra) => extraIds.includes(extra.id)).map((extra) => extra.name),
       choiceOptionIds,
+      choiceNames: variant.choiceGroups.flatMap((group) => {
+        const selected = group.options.find((option) => option.id === choices[group.id]);
+        return selected ? [selected.label] : [];
+      }),
+      discountPercent: 0,
       note: itemNote.trim(),
     }]);
     setProduct(null);
@@ -449,7 +478,6 @@ export function PhoneOrderDesk() {
     setQuantity(1);
     setItemNote("");
     setLines([]);
-    setCouponCode("");
     setPaymentMethod("CASH");
     setNotes("");
     setQuote(null);
@@ -490,7 +518,6 @@ export function PhoneOrderDesk() {
           deliveryAreaId: fulfillment === "DELIVERY" ? areaId : undefined,
           latitude: fulfillment === "DELIVERY" ? latitude ?? undefined : undefined,
           longitude: fulfillment === "DELIVERY" ? longitude ?? undefined : undefined,
-          couponCode: couponCode.trim() || undefined,
           customer: { ...person, phone: phone.trim(), email: email.trim() },
           address: fulfillment === "DELIVERY"
             ? {
@@ -514,13 +541,13 @@ export function PhoneOrderDesk() {
             choiceOptionIds: line.choiceOptionIds,
             extraIds: line.extraIds,
             note: line.note,
+            discountPercent: line.discountPercent,
           })),
         }),
       });
       setSuccess(`Bestellung ${order.orderCode} wurde gespeichert. Der Bon geht an den Drucker.`);
       setLines([]);
       setNotes("");
-      setCouponCode("");
       setQuote(null);
       setKey(crypto.randomUUID());
     } catch (caught) {
@@ -571,7 +598,6 @@ export function PhoneOrderDesk() {
             <label className="text-sm">Hausnr. <input value={houseNumber} onChange={(event) => setHouseNumber(event.target.value)} className={field} /></label>
             <label className="text-sm">PLZ <input value={postalCode} onChange={(event) => setPostalCode(event.target.value)} className={field} /></label>
             <label className="text-sm sm:col-span-2">Ort <input value={city} onChange={(event) => setCity(event.target.value)} className={field} /></label>
-            <label className="text-sm sm:col-span-4">Zusatz <input value={extra} onChange={(event) => setExtra(event.target.value)} className={field} /></label>
           </div>
         ) : null}
         {visibleAddresses.length ? (
@@ -614,12 +640,12 @@ export function PhoneOrderDesk() {
           </label>
         ) : null}
         {customerId ? <button type="button" onClick={() => void saveProfile()} className="text-sm text-[#C8102E]">Geänderte Kundendaten speichern</button> : null}
-        {history.length ? (
+        {history.some((order) => !order.archivedAt) ? (
           <div className="text-sm">
             <p className="font-medium">Bisherige Bestellungen</p>
             <ul className="mt-1 space-y-1 text-neutral-600">
-              {history.slice(0, 6).map((order) => (
-                <li key={order.id}>{order.orderCode} · {new Date(order.createdAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })} · {formatEuro(order.totalCents)}{order.archivedAt ? " · archiviert" : ""}</li>
+              {history.filter((order) => !order.archivedAt).slice(0, 6).map((order) => (
+                <li key={order.id}>{new Date(order.createdAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })} · {formatEuro(order.totalCents)}</li>
               ))}
             </ul>
           </div>
@@ -708,21 +734,34 @@ export function PhoneOrderDesk() {
       </section>
       <section className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4">
         <h2 className="font-medium">Bestellung</h2>
-        {lines.map((line) => (
-          <div key={line.key} className="flex items-start justify-between gap-3 border-b border-neutral-100 pb-2 text-sm">
-            <div>
-              <p>{line.quantity} × {line.name} · {line.variantLabel}</p>
-              {line.extraNames.length ? <p className="text-neutral-500">{line.extraNames.join(", ")}</p> : null}
-              {line.note ? <p className="text-neutral-500">{line.note}</p> : null}
-              <label className="mt-1 block text-neutral-500">Menge
-                <input type="number" min={1} max={50} value={line.quantity} onChange={(event) => setLines((current) => current.map((item) => item.key === line.key ? { ...item, quantity: Number(event.target.value) || 1 } : item))} className="ml-2 w-16 rounded border border-neutral-200 px-2 py-1" />
-              </label>
+        {lines.map((line, index) => {
+          const extras = [...line.choiceNames, ...line.extraNames, line.note].filter(Boolean);
+          const row = quote?.lines?.[index];
+          const unit = row ? (line.discountPercent ? staffUnitCents(row.originalUnitPriceCents, line.discountPercent) : row.unitPriceCents) : null;
+          const lineTotal = unit == null ? null : unit * line.quantity;
+          return (
+            <div key={line.key} className="border-b border-neutral-100 pb-3 text-sm">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <label className="text-neutral-500">Menge
+                  <input type="number" min={1} max={50} value={line.quantity} onChange={(event) => setLines((current) => current.map((item) => item.key === line.key ? { ...item, quantity: Number(event.target.value) || 1 } : item))} className="mt-1 block w-16 rounded border border-neutral-200 px-2 py-1" />
+                </label>
+                <label className="text-neutral-500">Rabatt
+                  <select value={line.discountPercent} onChange={(event) => setLines((current) => current.map((item) => item.key === line.key ? { ...item, discountPercent: Number(event.target.value) as Line["discountPercent"] } : item))} className="mt-1 block rounded border border-neutral-200 px-2 py-1">
+                    <option value={0}>Aus</option>
+                    <option value={5}>5 %</option>
+                    <option value={10}>10 %</option>
+                    <option value={15}>15 %</option>
+                    <option value={20}>20 %</option>
+                  </select>
+                </label>
+                <button type="button" className="text-[#C8102E]" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>Entfernen</button>
+              </div>
+              <p className="mt-2">{line.name}{line.variantLabel ? ` · ${line.variantLabel}` : ""}{lineTotal != null ? ` · ${formatEuro(lineTotal)}` : ""}</p>
+              {extras.length ? <p className="text-neutral-500">{extras.join(", ")}</p> : null}
             </div>
-            <button type="button" className="text-[#C8102E]" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>Entfernen</button>
-          </div>
-        ))}
+          );
+        })}
         {!lines.length ? <p className="text-sm text-neutral-500">Noch keine Produkte.</p> : null}
-        <label className="text-sm">Aktionsgutschein <input value={couponCode} onChange={(event) => setCouponCode(event.target.value)} className={field} /></label>
         <label className="text-sm">Hinweis zur Bestellung <input value={notes} onChange={(event) => setNotes(event.target.value)} className={field} /></label>
         <div className="flex gap-2">
           <button type="button" onClick={() => setPaymentMethod("CASH")} className={`rounded-lg px-3 py-2 text-sm ${paymentMethod === "CASH" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Barzahlung</button>
@@ -730,10 +769,10 @@ export function PhoneOrderDesk() {
         </div>
         {quote ? (
           <div className="text-sm">
-            <p>Zwischensumme {formatEuro(quote.subtotalCents)}</p>
-            <p>Rabatt {formatEuro(quote.discountCents)} {quote.couponSummary ?? ""}</p>
-            <p>Lieferung {formatEuro(quote.deliveryFeeCents)}</p>
-            <p className="mt-1 font-medium">Summe {formatEuro(quote.totalCents)}</p>
+            <p>Zwischensumme {formatEuro(phoneBill(quote, lines).subtotal)}</p>
+            {phoneBill(quote, lines).discount ? <p>Rabatt {formatEuro(phoneBill(quote, lines).discount)}</p> : null}
+            <p>Lieferung {formatEuro(phoneBill(quote, lines).delivery)}</p>
+            <p className="mt-1 font-medium">Summe {formatEuro(phoneBill(quote, lines).total)}</p>
           </div>
         ) : null}
         {quoteError ? <p className="text-sm text-[#C8102E]">{quoteError}</p> : null}

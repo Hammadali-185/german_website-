@@ -53,7 +53,9 @@ export function presentOrder<T extends { publicNumber: number; trackingTokenHash
   return { ...rest, orderCode: orderCode(order.publicNumber) };
 }
 
-export async function priceItems(items: CartItem[]) {
+const STAFF_PERCENTS = new Set([5, 10, 15, 20]);
+
+export async function priceItems(items: CartItem[], options?: { allowStaffDiscount?: boolean }) {
   await ensureDiscountStorage();
   const variants = await prisma.productVariant.findMany({
     where: { id: { in: [...new Set(items.map((item) => item.variantId))] } },
@@ -97,7 +99,9 @@ export async function priceItems(items: CartItem[]) {
       if (!price) throw new HttpError(400, "Eine Extrazutat gehört nicht zu dieser Größe.", "EXTRA");
       return price;
     });
-    const percent = activeDiscountPercent(variant.product);
+    const staff = options?.allowStaffDiscount && STAFF_PERCENTS.has(item.discountPercent ?? 0) ? item.discountPercent ?? 0 : 0;
+    const catalog = activeDiscountPercent(variant.product);
+    const percent = staff > 0 ? staff : catalog;
     const originalBaseCents = variant.priceCents;
     const shared = {
       choices: selectedChoices.map((choice) => ({ priceCents: choice.priceCents })),
@@ -109,7 +113,13 @@ export async function priceItems(items: CartItem[]) {
       quantity: item.quantity,
     };
     const original = priceLine({ ...shared, basePriceCents: originalBaseCents });
-    const priced = priceLine({ ...shared, basePriceCents: discountBaseCents(originalBaseCents, percent) });
+    const priced = staff > 0
+      ? {
+          ...original,
+          unitPriceCents: discountBaseCents(original.unitPriceCents, staff),
+          lineTotalCents: discountBaseCents(original.unitPriceCents, staff) * item.quantity,
+        }
+      : priceLine({ ...shared, basePriceCents: discountBaseCents(originalBaseCents, catalog) });
     lines.push({
       variant,
       selectedChoices,
@@ -176,7 +186,10 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
   if (qaOrder && !isQaNotes(input.notes)) {
     input = { ...input, notes: `${QA_NOTES_PREFIX} ${input.notes}`.trim() };
   }
-  const [priced, restaurant] = await Promise.all([priceItems(input.items), prisma.restaurant.findFirst()]);
+  const [priced, restaurant] = await Promise.all([
+    priceItems(input.items, { allowStaffDiscount: input.source === "PHONE" || input.source === "WALK_IN" }),
+    prisma.restaurant.findFirst(),
+  ]);
   const latitude = input.address.latitude ?? input.latitude;
   const longitude = input.address.longitude ?? input.longitude;
   const allowance = await assertOrderAllowed({

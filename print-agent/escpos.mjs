@@ -46,13 +46,32 @@ function sizeByte(line) {
   return 0x01;
 }
 
+function writeChars(out, text) {
+  let plain = "";
+  const flush = () => {
+    if (!plain) return;
+    out.push(...encodePc850(plain));
+    plain = "";
+  };
+  for (const char of String(text ?? "")) {
+    if (char !== "€") {
+      plain += char;
+      continue;
+    }
+    flush();
+    // PC858's euro byte prints as E on this printer. Windows-1252 stores € at 0x80.
+    out.push(ESC, 0x74, 16, 0x80, ESC, 0x74, CODE_PAGE_PC850);
+  }
+  flush();
+}
+
 function writeRun(out, text, bold, heavy) {
   out.push(ESC, 0x45, bold ? 1 : 0);
-  const encoded = encodePc850(text ?? "");
-  out.push(...encoded);
-  if (heavy && encoded.length) {
-    for (let index = 0; index < encoded.length; index += 1) out.push(0x08);
-    out.push(...encoded);
+  const chars = [...String(text ?? "")];
+  writeChars(out, text);
+  if (heavy && chars.length) {
+    for (let index = 0; index < chars.length; index += 1) out.push(0x08);
+    writeChars(out, text);
   }
 }
 

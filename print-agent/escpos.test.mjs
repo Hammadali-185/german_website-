@@ -9,6 +9,13 @@ test("German characters map to code page PC850", () => {
   assert.deepEqual(encodePc850("🍕"), [0x3f]);
 });
 
+test("euro sign switches to Windows-1252 so the printer draws €", () => {
+  const bytes = [...buildEscPos({ lines: [{ text: "5€" }], cut: false })];
+  const mark = [0x35, 0x1b, 0x74, 16, 0x80, 0x1b, 0x74, 19];
+  const at = bytes.findIndex((_, index) => mark.every((value, offset) => bytes[index + offset] === value));
+  assert.ok(at > 0);
+});
+
 test("receipt starts with init, Chinese mode off, PC850 and ends with feed and cut", () => {
   const bytes = [...buildEscPos({ lines: [{ text: "Käse", bold: true, align: "center", double: true }], cut: true })];
   assert.deepEqual(bytes.slice(0, 7), [0x1b, 0x40, 0x1c, 0x2e, 0x1b, 0x74, 19]);
