@@ -37,13 +37,32 @@ export function encodePc850(text) {
 }
 
 /**
- * GS ! size byte. One height step above the previous slip (the smallest step this printer has).
- * Width stays the same, so the columns do not wrap. A true +2pt lives in the on-screen receipt.
+ * Normal keeps the previous slip. Klein and the three short sizes ignore tall and double,
+ * so every line stays at single height.
  */
-function sizeByte(line) {
-  if (line.double) return 0x12;
-  if (line.tall) return 0x03;
-  return 0x01;
+const FONT_SIZES = {
+  normal: { normal: 0x00, tall: 0x02, double: 0x11, fontB: false, spacing: null },
+  klein: { normal: 0x00, tall: 0x00, double: 0x00, fontB: false, spacing: null },
+  kurz: { normal: 0x00, tall: 0x00, double: 0x00, fontB: true, spacing: null },
+  kuerzer: { normal: 0x00, tall: 0x00, double: 0x00, fontB: true, spacing: 22 },
+  sehrkurz: { normal: 0x00, tall: 0x00, double: 0x00, fontB: true, spacing: 16 },
+};
+
+export function normalizeFontSize(value) {
+  if (value === "klein" || value === "kurz" || value === "kuerzer" || value === "sehrkurz" || value === "normal") return value;
+  return "normal";
+}
+
+function presetFor(fontSize) {
+  return FONT_SIZES[normalizeFontSize(fontSize)];
+}
+
+/** GS ! size byte. Short presets stay at single height even when the slip marks a line tall or double. */
+function sizeByte(line, fontSize) {
+  const size = presetFor(fontSize);
+  if (line.double) return size.double;
+  if (line.tall) return size.tall;
+  return size.normal;
 }
 
 function writeChars(out, text) {
@@ -78,7 +97,8 @@ function writeRun(out, text, bold, heavy) {
 /**
  * @param {{ lines: Array<{ text: string, align?: "left"|"center"|"right", bold?: boolean, double?: boolean, tall?: boolean, heavy?: boolean, parts?: Array<{ text: string, bold?: boolean, heavy?: boolean }> }>, cut?: boolean }} receipt
  */
-export function buildEscPos(receipt, { codePage = CODE_PAGE_PC850, feedLines = 4 } = {}) {
+export function buildEscPos(receipt, { codePage = CODE_PAGE_PC850, feedLines = 4, fontSize = "normal" } = {}) {
+  const preset = presetFor(fontSize);
   const out = [
     ESC, 0x40, // initialize
     FS, 0x2e, // leave Chinese double-byte mode so bytes >= 0x80 are single characters
@@ -86,17 +106,22 @@ export function buildEscPos(receipt, { codePage = CODE_PAGE_PC850, feedLines = 4
     ESC, 0x32, // default line spacing
     ESC, 0x47, 1, // double-strike: darker strokes on thin thermal print
   ];
+  if (preset.fontB) out.push(ESC, 0x4d, 1); // Font B is the printer's smaller built-in font
+  if (preset.spacing != null) out.push(ESC, 0x33, preset.spacing);
   let tight = false;
   for (const line of receipt.lines ?? []) {
     const nextTight = Boolean(line.compact);
     if (nextTight !== tight) {
-      // 26 dots sits the address lines against each other. The rest of the slip keeps the default gap.
-      out.push(ESC, nextTight ? 0x33 : 0x32, ...(nextTight ? [26] : []));
+      // 26 dots sits the address lines against each other, unless this preset is already tighter.
+      const tightDots = preset.spacing == null ? 26 : Math.min(26, preset.spacing);
+      if (nextTight) out.push(ESC, 0x33, tightDots);
+      else if (preset.spacing != null) out.push(ESC, 0x33, preset.spacing);
+      else out.push(ESC, 0x32);
       tight = nextTight;
     }
     const align = line.align === "center" ? 1 : line.align === "right" ? 2 : 0;
     out.push(ESC, 0x61, align);
-    out.push(GS, 0x21, sizeByte(line));
+    out.push(GS, 0x21, sizeByte(line, fontSize));
     if (line.parts?.length) {
       for (const part of line.parts) writeRun(out, part.text, Boolean(part.bold), Boolean(part.heavy));
     } else {

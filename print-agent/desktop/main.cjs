@@ -28,6 +28,9 @@ let state = {
   statusLabel: "Startet…",
   lastError: null,
   autoStart: true,
+  printOutsideHours: false,
+  pollMs: null,
+  shopOpen: null,
 };
 
 const VIRTUAL_PRINTER = /microsoft print to pdf|xps document writer|onenote|fax|adobe pdf|cutepdf|pdf24|foxit/i;
@@ -47,6 +50,9 @@ async function scanPrinters() {
       core.inspectHardware().catch(() => state.hardware),
     ]);
     publishState({ printers: withPhysical(printers), hardware, lastScanAt: new Date().toISOString() });
+    const physical = withPhysical(printers).filter((printer) => printer.physical);
+    const current = readConfigFile() || {};
+    if (!current.selectedPrinter && physical.length === 1) await selectPrinter(physical[0].name);
   } catch (error) {
     publishState({ lastError: `Druckersuche fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}` });
   } finally {
@@ -106,6 +112,14 @@ async function ensureConfigScaffold() {
   }
 }
 
+async function selectPrinter(printerName) {
+  const core = await loadAgentCore();
+  const current = readConfigFile() || {};
+  const selectedPrinter = String(printerName || "");
+  await core.saveConfig({ ...current, selectedPrinter }, configPath());
+  publishState({ selectedPrinter });
+}
+
 async function refreshFromDisk() {
   await ensureConfigScaffold();
   const config = readConfigFile();
@@ -114,6 +128,9 @@ async function refreshFromDisk() {
     paired,
     apiBase: config?.apiBase || DEFAULT_API_BASE,
     computerName: config?.computerName || state.computerName,
+    printOutsideHours: Boolean(config?.printOutsideHours),
+    selectedPrinter: typeof config?.selectedPrinter === "string" ? config.selectedPrinter : "",
+    printerProfiles: config?.printerProfiles && typeof config.printerProfiles === "object" ? config.printerProfiles : {},
     statusLabel: paired ? "Verbunden – warte auf Aufträge" : "Nicht gekoppelt",
     autoStart: app.getLoginItemSettings().openAtLogin,
   });
@@ -126,12 +143,26 @@ async function startRunner() {
   runner = core.createAgentRunner({
     onStatus: (info) => {
       const printers = info.printers?.length ? withPhysical(info.printers) : state.printers;
+      const pace = info.printOutsideHours
+        ? "Außerhalb der Zeiten, alle 3 s"
+        : info.open
+          ? "Geöffnet, alle 3 s"
+          : info.open === false
+            ? "Geschlossen, alle 60 s"
+            : null;
       if (info.ok) {
         const label =
           info.waiting === "NO_PRINTER"
             ? "Verbunden – kein bereiter Bondrucker (Aufträge warten sicher)"
             : "Verbunden – Druckdienst aktiv";
-        publishState({ printers, statusLabel: label, lastError: null });
+        publishState({
+          printers,
+          statusLabel: pace ? `${label} · ${pace}` : label,
+          lastError: null,
+          printOutsideHours: Boolean(info.printOutsideHours),
+          pollMs: info.pollMs ?? null,
+          shopOpen: info.open ?? null,
+        });
       } else if (/HTTP 401/.test(info.error || "")) {
         publishState({ printers, statusLabel: "Dieser PC wurde im Admin getrennt – bitte neu koppeln", lastError: info.error });
       } else {
@@ -347,6 +378,28 @@ function registerIpc() {
     clipboard.writeText(JSON.stringify(diag, null, 2));
     return true;
   });
+  ipcMain.handle("printer:select", async (_event, printerName) => {
+    await selectPrinter(String(printerName || ""));
+    return state;
+  });
+  ipcMain.handle("printer:font-size", async (_event, payload) => {
+    const core = await loadAgentCore();
+    const current = readConfigFile() || {};
+    const printerName = String(payload?.printerName || current.selectedPrinter || "");
+    if (!printerName) return state;
+    const printerProfiles = { ...(current.printerProfiles || {}), [printerName]: { fontSize: payload?.fontSize } };
+    await core.saveConfig({ ...current, selectedPrinter: printerName, printerProfiles }, configPath());
+    publishState({ selectedPrinter: printerName, printerProfiles: (readConfigFile() || {}).printerProfiles || {} });
+    return state;
+  });
+  ipcMain.handle("printer:outside-hours", async (_event, enabled) => {
+    const core = await loadAgentCore();
+    const current = readConfigFile() || {};
+    await core.saveConfig({ ...current, printOutsideHours: Boolean(enabled) }, configPath());
+    publishState({ printOutsideHours: Boolean(enabled) });
+    if (runner) runner.wake();
+    return state;
+  });
   ipcMain.handle("autostart:set", async (_event, enabled) => {
     app.setLoginItemSettings({ openAtLogin: Boolean(enabled), path: process.execPath });
     publishState({ autoStart: Boolean(enabled) });
@@ -367,6 +420,7 @@ function registerIpc() {
     try {
       const result = await core.setupThermalPrinter({ name: "Vretti V330M", ip: options?.ip || "" });
       await scanPrinters();
+      await selectPrinter(result.name);
       publishState({ statusLabel: `Drucker „${result.name}“ eingerichtet (${result.port}). Jetzt „Testdruck“ drücken.` });
       return { ok: true, ...result };
     } catch (error) {
@@ -378,7 +432,8 @@ function registerIpc() {
   ipcMain.handle("printer:test", async (_event, printerName) => {
     const core = await loadAgentCore();
     try {
-      const result = await core.printLocalTest(String(printerName || ""));
+      const config = readConfigFile() || {};
+      const result = await core.printLocalTest(String(printerName || ""), { fontSize: core.fontSizeForPrinter(config, String(printerName || "")) });
       const message =
         result.state === "left-queue"
           ? "Testbon an den Drucker gesendet. Bitte prüfen, ob Papier herauskam."

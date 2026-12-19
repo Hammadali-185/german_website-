@@ -281,19 +281,20 @@ function extraLines(addOn: ReceiptAddOn, width: number): string[] {
 }
 
 const NR_WIDTH = 4;
-/** "14,50€" and "1 x" share this column; the line total "12,80€" has its own. */
-const PRICE_WIDTH = 7;
-const SUM_WIDTH = 8;
-/** "Produkt Nr Preis Summe" needs the full 80 mm row; 58 mm stacks the numbers under the product. */
+const MG_WIDTH = 3;
+/** Unit price and line total, wide enough for "1.234,56€". */
+const PRICE_WIDTH = 9;
+const SUM_WIDTH = 9;
+/** "Produkt Nr Mg Preis Summe" needs the full 80 mm row; 58 mm stacks the numbers under the product. */
 const TABLE_MIN_WIDTH = 40;
 
-function tableRight(nr: string, price: string, sum: string) {
-  return `${nr.padStart(NR_WIDTH)} ${price.padStart(PRICE_WIDTH)} ${sum.padStart(SUM_WIDTH)}`;
+function tableRight(nr: string, mg: string, price: string, sum: string) {
+  return `${nr.padStart(NR_WIDTH)} ${mg.padStart(MG_WIDTH)} ${price.padStart(PRICE_WIDTH)} ${sum.padStart(SUM_WIDTH)}`;
 }
 
 function tableHeader(width: number): string[] {
   if (width < TABLE_MIN_WIDTH) return [columns("Produkt", "Summe", width)[0]!];
-  const right = tableRight("Nr", "Preis", "Summe");
+  const right = tableRight("Nr", "Mg", "Preis", "Summe");
   return [`${"Produkt".padEnd(width - right.length - 1)} ${right}`];
 }
 
@@ -304,15 +305,14 @@ function shareLine(text: string, right: string, nameWidth: number): string[] {
 }
 
 /**
- * Like the shop's slips. Without extras the product line carries the number, "1 x" and the line total,
- * and the next line carries the size and the unit price. With extras the name and size stand alone and
- * the columns start beside the extras, each extra on its own line with its own price.
+ * One product row: name, number, quantity, unit price and line total.
+ * Size and extras stay on the following lines, each extra with its own price.
  */
 function itemRows(item: ReceiptItem, width: number): string[] {
   const sum = money(item.lineTotalCents);
   const unit = money(item.unitPriceCents);
   const sku = toPrinterText(item.sku);
-  const qty = `${item.quantity} x`;
+  const qty = String(item.quantity);
   const note = item.note ? wrapText(`(${item.note})`, width - ADDON_INDENT.length).map((line) => `${ADDON_INDENT}${line}`) : [];
   if (width < TABLE_MIN_WIDTH) {
     const meta = [sku, qty, unit, sum].filter(Boolean).join("  ");
@@ -324,32 +324,12 @@ function itemRows(item: ReceiptItem, width: number): string[] {
       ...note,
     ];
   }
-  const nameWidth = Math.max(8, width - tableRight("", "", "").length - 1);
-  if (!item.addOns.length) {
-    const names = wrapText(item.name, nameWidth);
-    const rows = [...shareLine(names[0]!, tableRight(sku, qty, sum), nameWidth), ...names.slice(1)];
-    const sizeLines = item.size ? wrapText(item.size, nameWidth) : [];
-    rows.push(...(sizeLines.length ? [...shareLine(sizeLines[0]!, tableRight("", unit, ""), nameWidth), ...sizeLines.slice(1)] : shareLine("", tableRight("", unit, ""), nameWidth)));
-    return [...rows, ...note];
-  }
-  const rows = [...wrapText(item.name, width), ...(item.size ? wrapText(item.size, width) : [])];
-  let placedQuantity = false;
-  let placedUnit = false;
-  for (const addOn of item.addOns) {
-    const [first = "", ...rest] = extraLines(addOn, placedUnit ? width : nameWidth);
-    if (!placedQuantity) {
-      rows.push(...shareLine(first, tableRight(sku, qty, sum), nameWidth));
-      placedQuantity = true;
-    } else if (!placedUnit) {
-      rows.push(...shareLine(first, tableRight("", unit, ""), nameWidth));
-      placedUnit = true;
-    } else {
-      rows.push(first);
-    }
-    rows.push(...rest);
-  }
-  if (!placedUnit) rows.push(...shareLine("", tableRight("", unit, ""), nameWidth));
-  if (!placedQuantity) rows.push(...shareLine("", tableRight(sku, qty, sum), nameWidth));
+  const right = tableRight(sku, qty, unit, sum);
+  const nameWidth = Math.max(8, width - right.length - 1);
+  const names = wrapText(item.name, nameWidth);
+  const rows = [...shareLine(names[0]!, right, nameWidth), ...names.slice(1)];
+  if (item.size) rows.push(...wrapText(item.size, width));
+  rows.push(...item.addOns.flatMap((addOn) => extraLines(addOn, width)));
   return [...rows, ...note];
 }
 
@@ -413,7 +393,7 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper, i
   body.push(...addressBlock(invoice, width, delivery));
 
   body.push(rule(width));
-  body.push(...tableHeader(width).map((text) => ({ text })));
+  body.push(...tableHeader(width).map((text) => ({ text, bold: true, heavy: true })));
   body.push(rule(width));
   for (const item of items ?? invoice.items.map(receiptItemFromInvoiceLine)) {
     body.push(...itemRows(item, width).map((text) => ({ text })));
@@ -432,12 +412,7 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper, i
 
   body.push(rule(width));
   body.push(...plain("Vielen Dank für Ihre Bestellung!", width, { align: "center" }));
-  return { widthChars: width, lines: thick([...header, ...bigger(body)]), cut: true };
-}
-
-/** Body text prints at double height (same column count) so it reads like the shop's larger order slips. */
-function bigger(lines: ReceiptLine[]): ReceiptLine[] {
-  return lines.map((line) => (line.double || line.compact || !line.text || /^-+$/.test(line.text) ? line : { ...line, tall: true }));
+  return { widthChars: width, lines: thick([...header, ...body]), cut: true };
 }
 
 /** Thermal print in normal weight is thin and pale; every line goes out emphasized. */
@@ -461,7 +436,7 @@ export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string
       ...plain(`Zeit: ${berlinDateTime(new Date().toISOString())}`, width),
       { text: ruler },
       ...plain("Umlaute: Ä Ö Ü ä ö ü ß", width),
-      ...tableHeader(width).map((text) => ({ text })),
+      ...tableHeader(width).map((text) => ({ text, bold: true, heavy: true })),
       ...itemRows(
         {
           sku: "220",
@@ -477,7 +452,7 @@ export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string
           lineTotalCents: 2550,
         },
         width,
-      ).map((text) => ({ text, tall: true })),
+      ).map((text) => ({ text })),
       rule(width),
       ...plain("Drucker verbunden.", width, { align: "center" }),
     ]),

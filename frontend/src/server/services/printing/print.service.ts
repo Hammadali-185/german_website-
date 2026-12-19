@@ -20,6 +20,14 @@ import {
 
 const STALE_MS = 45_000;
 const ABANDON_MS = 3 * 60_000;
+/** Empty polls stay cheap. Recovery still runs well inside the 3-minute abandon window. */
+export const CLAIM_MAINTENANCE_MS = 60_000;
+let lastClaimMaintenanceAt = 0;
+
+export function claimMaintenanceDue(now = Date.now(), lastAt = lastClaimMaintenanceAt, interval = CLAIM_MAINTENANCE_MS) {
+  if (!lastAt) return true;
+  return now - lastAt >= interval;
+}
 const jobInclude = { printer: { include: { agent: true } }, invoice: { select: { id: true, number: true } } } satisfies Prisma.PrintJobInclude;
 
 export const PRINT_STATUS_LABEL: Record<PrintJobStatus, string> = {
@@ -484,8 +492,12 @@ export async function recordPrinters(agentId: string, printers: Array<{ name: st
 
 export async function claimNextJob(agentId: string) {
   await ensurePrintStorage();
-  await drainPrintIntents();
-  await recoverAbandonedJobs();
+  const now = Date.now();
+  if (claimMaintenanceDue(now)) {
+    lastClaimMaintenanceAt = now;
+    await drainPrintIntents();
+    await recoverAbandonedJobs();
+  }
   const printerId = await resolveConnectedPrinter(agentId);
   // No online printer on this computer: leave every job PENDING so nothing is lost while the printer is off.
   if (!printerId) return { job: null as null, waiting: "NO_PRINTER" as const };

@@ -37,10 +37,26 @@
         <p class="label">Drucker in Windows</p>
         <p class="meta" id="scan-meta"></p>
         <ul id="printer-list" class="list"></ul>
+        <p class="meta">Drucker antippen, um ihn auszuwählen. Die Einstellung darunter gilt für diesen Drucker.</p>
         <p class="meta" id="hardware-hint"></p>
         <div class="row">
           <button type="button" id="btn-scan" class="secondary">Erneut suchen</button>
         </div>
+      </section>
+
+      <section class="card" id="print-settings-card" hidden>
+        <p class="label">Druckeinstellung</p>
+        <p class="meta" id="print-settings-printer"></p>
+        <label class="field" for="font-size">Schriftgröße
+          <select id="font-size" class="input">
+            <option value="normal">Normal</option>
+            <option value="klein">Klein</option>
+            <option value="kurz">Kurz</option>
+            <option value="kuerzer">Kürzer</option>
+            <option value="sehrkurz">Sehr kurz</option>
+          </select>
+        </label>
+        <p class="meta">Die Wahl wird sofort gespeichert. Der nächste Bon und der Testdruck verwenden sie.</p>
       </section>
 
       <section class="card" id="setup-card">
@@ -58,6 +74,11 @@
           <select id="test-printer" class="input"></select>
           <button type="button" id="btn-test" class="secondary">Testdruck (lokal)</button>
         </div>
+        <label class="check" id="outside-hours-row">
+          <input type="checkbox" id="outside-hours" />
+          Auch außerhalb der Öffnungszeiten drucken
+        </label>
+        <p class="meta">Aus: alle 3 Sekunden während der Öffnung, alle 60 Sekunden danach. An: immer alle 3 Sekunden. Aufträge bleiben liegen, bis der Drucker sie abholt.</p>
       </section>
 
       <section class="actions">

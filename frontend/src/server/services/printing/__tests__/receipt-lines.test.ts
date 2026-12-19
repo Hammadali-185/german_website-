@@ -92,15 +92,18 @@ describe("thermal receipt lines", () => {
     expect(text).toContain("34,00€");
   });
 
-  it("prints a Produkt / Nr / Preis / Summe table and right-aligned totals", () => {
-    const lines = buildThermalReceipt(invoice, "ROLL_80").lines.map((line) => line.text);
+  it("prints a Produkt / Nr / Mg / Preis / Summe table and right-aligned totals", () => {
+    const receipt = buildThermalReceipt(invoice, "ROLL_80");
+    const lines = receipt.lines.map((line) => line.text);
     const header = lines.find((line) => line.startsWith("Produkt"));
-    expect(header).toMatch(/^Produkt\s+Nr\s+Preis\s+Summe$/);
+    expect(header).toMatch(/^Produkt\s+Nr\s+Mg\s+Preis\s+Summe$/);
     expect(header).toHaveLength(48);
+    expect(receipt.lines.find((line) => line.text === header)?.bold).toBe(true);
+    expect(receipt.lines.find((line) => line.text === header)?.heavy).toBe(true);
     const spaetzle = lines.findIndex((line) => line.startsWith("Spätzle-Pfanne"));
-    expect(lines[spaetzle]).toMatch(/^Spätzle-Pfanne\s+1 x\s+6,00€$/);
+    expect(lines[spaetzle]).toMatch(/^Spätzle-Pfanne\s+1\s+6,00€\s+6,00€$/);
     expect(lines[spaetzle]).toHaveLength(48);
-    expect(lines[spaetzle + 1]).toMatch(/^\s+6,00€\s*$/);
+    expect(lines[spaetzle]).not.toMatch(/1 x/);
     expect(lines.find((line) => line.includes("Zwischensumme:"))).toMatch(/^\s+Zwischensumme:\s+34,00€$/);
     expect(lines.find((line) => line.includes("Gutschein"))).toMatch(/^\s+Gutschein \(BLITZ10\):\s+-2,20€$/);
     expect(lines.find((line) => line.includes("Liefergebühr:"))).toMatch(/2,50€$/);
@@ -139,15 +142,15 @@ describe("thermal receipt lines", () => {
     expect(text).not.toMatch(/\+ Preis/);
 
     const offer = lines.findIndex((line) => line.startsWith("Angebot 3"));
-    expect(lines[offer]).toBe("Angebot 3");
-    expect(lines[offer + 1]).toMatch(/^ {3}\+ 181-Grüner Salat\s+222\s+2 x\s+57,00€$/);
+    expect(lines[offer]).toMatch(/^Angebot 3\s+222\s+2\s+28,50€\s+57,00€$/);
+    expect(lines[offer + 1]).toMatch(/^ {3}\+ 181-Grüner Salat$/);
     expect(text).toContain("201-Gyrosteller");
     expect(text).toContain("Putenfleisch");
 
     const salami = lines.findIndex((line) => line.startsWith("Pizza Salami"));
-    expect(lines[salami]).toBe("Pizza Salami");
+    expect(lines[salami]).toMatch(/^Pizza Salami\s+102\s+1\s+9,00€\s+12,80€$/);
     expect(lines[salami + 1]).toBe("Klein ( ca.28cm )");
-    expect(lines[salami + 2]).toMatch(/^ {3}\+ Hackfleisch 1,00€\s+102\s+1 x\s+12,80€$/);
+    expect(lines[salami + 2]).toMatch(/^ {3}\+ Hackfleisch 1,00€$/);
     expect(text).toContain("+ Milde Peperoni mit");
     expect(text).toContain("0,80€");
     expect(text).toContain("   + Käserandfüllung 2,00€");
@@ -164,13 +167,11 @@ describe("thermal receipt lines", () => {
     expect(text).not.toMatch(/\+ Preis/);
   });
 
-  it("prints every line thick and the body text at double height, header unchanged", () => {
+  it("prints every line thick at normal height, with a double-size shop name", () => {
     const receipt = buildThermalReceipt(invoice, "ROLL_80");
     expect(receipt.lines.every((line) => line.bold)).toBe(true);
-    expect(receipt.lines.find((line) => line.text.startsWith("Pizza Spezial"))?.tall).toBe(true);
-    expect(receipt.lines.find((line) => line.text === "Jörg Maßmann")?.tall).toBeUndefined();
+    expect(receipt.lines.every((line) => !line.tall)).toBe(true);
     expect(receipt.lines.find((line) => line.text === "Jörg Maßmann")?.compact).toBe(true);
-    expect(receipt.lines.find((line) => line.text === "Kuhngasse 1")?.tall).toBeUndefined();
     expect(receipt.lines.find((line) => line.text === "Pizza Blitz")?.double).toBe(true);
   });
 
