@@ -156,6 +156,23 @@ export function PhoneOrderDesk() {
   const handledProduct = useRef("");
   const commitProduct = useRef(false);
   const lookupDelay = useRef(350);
+  const productInput = useRef<HTMLInputElement>(null);
+  const productPanel = useRef<HTMLDivElement>(null);
+  const sizeSelect = useRef<HTMLSelectElement>(null);
+  const addLineRef = useRef<() => void>(() => undefined);
+  const addingLine = useRef(false);
+
+  function focusProductInput() {
+    window.setTimeout(() => productInput.current?.focus(), 0);
+  }
+
+  function focusProductChoice() {
+    window.setTimeout(() => {
+      const target = sizeSelect.current ?? productPanel.current?.querySelector<HTMLElement>("select, input, button");
+      if (target) target.focus();
+      else window.setTimeout(() => sizeSelect.current?.focus(), 50);
+    }, 0);
+  }
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [variantId, setVariantId] = useState("");
   const [extraIds, setExtraIds] = useState<string[]>([]);
@@ -264,6 +281,31 @@ export function PhoneOrderDesk() {
     setProducts([]);
     setProductQuery("");
     setProductNote(`${next.name} wurde hinzugefügt.`);
+    focusProductInput();
+  }
+
+  function choiceDefaults(nextVariant: ProductDetail["variants"][number]) {
+    const defaults: Record<string, string> = {};
+    for (const group of nextVariant.choiceGroups) {
+      const first = group.options[0]?.id;
+      if (group.required && first) defaults[group.id] = first;
+    }
+    return defaults;
+  }
+
+  function showProduct(next: ProductDetail) {
+    const nextVariant = next.variants[0];
+    if (!nextVariant) return;
+    setProduct(next);
+    setVariantId(nextVariant.id);
+    setChoices(choiceDefaults(nextVariant));
+    setExtraIds([]);
+    setQuantity(1);
+    setItemNote("");
+    setProducts([]);
+    setProductQuery("");
+    setProductNote(next.variants.length > 1 ? `${next.name}: Größe wählen, dann Enter.` : `${next.name}: Auswahl prüfen, dann Enter.`);
+    focusProductChoice();
   }
 
   function placeProduct(next: ProductDetail, commit = false) {
@@ -271,18 +313,7 @@ export function PhoneOrderDesk() {
     if (!nextVariant) return;
     const required = nextVariant.choiceGroups.some((group) => group.required);
     if (!commit && (next.variants.length > 1 || required)) {
-      const defaults: Record<string, string> = {};
-      for (const group of nextVariant.choiceGroups) {
-        const first = group.options[0]?.id;
-        if (group.required && first) defaults[group.id] = first;
-      }
-      setProduct(next);
-      setVariantId(nextVariant.id);
-      setChoices(defaults);
-      setExtraIds([]);
-      setProducts([]);
-      setProductQuery("");
-      setProductNote(next.variants.length > 1 ? `${next.name}: Größe wählen, dann hinzufügen.` : `${next.name}: Auswahl prüfen, dann hinzufügen.`);
+      showProduct(next);
       return;
     }
     appendProduct(next, nextVariant);
@@ -403,20 +434,28 @@ export function PhoneOrderDesk() {
   }
 
   function addLine() {
-    if (!product || !variant) return;
-    const choiceOptionIds = variant.choiceGroups.map((group) => choices[group.id]).filter(Boolean);
+    if (addingLine.current || !product) return;
+    const chosenId = sizeSelect.current?.value || variantId;
+    const chosen = product.variants.find((item) => item.id === chosenId) ?? variant;
+    if (!chosen) return;
+    addingLine.current = true;
+    const pickedChoices = { ...choices };
+    for (const select of productPanel.current?.querySelectorAll<HTMLSelectElement>("select[data-choice]") ?? []) {
+      if (select.dataset.choice) pickedChoices[select.dataset.choice] = select.value;
+    }
+    const choiceOptionIds = chosen.choiceGroups.map((group) => pickedChoices[group.id]).filter(Boolean);
     setLines((current) => [...current, {
       key: crypto.randomUUID(),
       productId: product.id,
-      variantId: variant.id,
+      variantId: chosen.id,
       name: product.name,
-      variantLabel: variant.label,
+      variantLabel: chosen.label,
       quantity,
       extraIds,
-      extraNames: variant.extras.filter((extra) => extraIds.includes(extra.id)).map((extra) => extra.name),
+      extraNames: chosen.extras.filter((extra) => extraIds.includes(extra.id)).map((extra) => extra.name),
       choiceOptionIds,
-      choiceNames: variant.choiceGroups.flatMap((group) => {
-        const selected = group.options.find((option) => option.id === choices[group.id]);
+      choiceNames: chosen.choiceGroups.flatMap((group) => {
+        const selected = group.options.find((option) => option.id === pickedChoices[group.id]);
         return selected ? [selected.label] : [];
       }),
       discountPercent: 0,
@@ -428,7 +467,32 @@ export function PhoneOrderDesk() {
     setChoices({});
     setQuantity(1);
     setItemNote("");
+    setProducts([]);
+    setProductNote(`${product.name} wurde hinzugefügt.`);
+    addingLine.current = false;
+    focusProductInput();
   }
+  addLineRef.current = addLine;
+
+  useEffect(() => {
+    if (!product) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.repeat || event.isComposing || event.defaultPrevented) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target === productInput.current) return;
+      if (target.closest("textarea")) return;
+      if (target instanceof HTMLButtonElement) return;
+      const field = target.closest("input, select");
+      if (field instanceof HTMLInputElement && field !== productInput.current && !productPanel.current?.contains(field)) return;
+      if (field instanceof HTMLSelectElement && !productPanel.current?.contains(field)) return;
+      if (!field && target !== document.body && target !== document.documentElement) return;
+      event.preventDefault();
+      addLineRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [product]);
 
   async function saveProfile() {
     if (!customerId) return;
@@ -653,16 +717,18 @@ export function PhoneOrderDesk() {
         <div>
           <label className="text-sm">Produkt
             <input
+              ref={productInput}
               value={productQuery}
               onChange={(event) => { handledProduct.current = ""; commitProduct.current = false; setProductQuery(event.target.value); }}
               onKeyDown={(event) => {
                 if (event.key !== "Enter") return;
                 event.preventDefault();
                 const term = productQuery.trim();
-                if (!term) {
-                  if (product) addLine();
+                if (product && (!term || term === product.name)) {
+                  addLine();
                   return;
                 }
+                if (!term) return;
                 const exact = products.find((item) => skuMatches(item.sku, term));
                 const only = products.length === 1 ? products[0] : undefined;
                 if (exact || only) {
@@ -685,12 +751,7 @@ export function PhoneOrderDesk() {
               {products.map((item) => (
                 <li key={item.id}>
                   <button type="button" className="flex w-full justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-neutral-50" onClick={() => {
-                    api<ProductDetail>(`/api/admin/phone-orders/products/${item.id}`).then((next) => {
-                      setProduct(next);
-                      setVariantId(next.variants[0]?.id ?? "");
-                      setProducts([]);
-                      setProductQuery(next.name);
-                    }).catch((caught) => setError(caught instanceof Error ? caught.message : "Produkt nicht gefunden."));
+                    api<ProductDetail>(`/api/admin/phone-orders/products/${item.id}`).then(showProduct).catch((caught) => setError(caught instanceof Error ? caught.message : "Produkt nicht gefunden."));
                   }}>
                     <span>Nr. {item.sku} · {item.name}</span><span>{formatEuro(item.minPriceCents)}</span>
                   </button>
@@ -699,15 +760,20 @@ export function PhoneOrderDesk() {
             </ul>
           ) : null}
           {product && variant ? (
-            <div className="mt-3 space-y-2 rounded-lg border border-neutral-200 p-3">
+            <div ref={productPanel} className="mt-3 space-y-2 rounded-lg border border-neutral-200 p-3">
               <label className="text-sm">Größe
-                <select value={variant.id} onChange={(event) => { setVariantId(event.target.value); setExtraIds([]); setChoices({}); }} className={field}>
+                <select ref={sizeSelect} value={variant.id} onChange={(event) => {
+                  const nextVariant = product.variants.find((item) => item.id === event.target.value) ?? product.variants[0];
+                  setVariantId(event.target.value);
+                  setExtraIds([]);
+                  setChoices(nextVariant ? choiceDefaults(nextVariant) : {});
+                }} className={field}>
                   {product.variants.map((item) => <option key={item.id} value={item.id}>{item.label} {item.detail} · {formatEuro(item.priceCents)}</option>)}
                 </select>
               </label>
               {variant.choiceGroups.map((group) => (
                 <label key={group.id} className="text-sm">{group.name}
-                  <select value={choices[group.id] ?? ""} onChange={(event) => setChoices((current) => ({ ...current, [group.id]: event.target.value }))} className={field}>
+                  <select data-choice={group.id} value={choices[group.id] ?? ""} onChange={(event) => setChoices((current) => ({ ...current, [group.id]: event.target.value }))} className={field}>
                     <option value="">{group.required ? "Bitte wählen" : "Keine"}</option>
                     {group.options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
                   </select>
