@@ -60,12 +60,31 @@ type Line = {
   choiceOptionIds: string[];
   choiceNames: string[];
   discountPercent: 0 | 5 | 10 | 15 | 20;
-  staffPriceAdjustCents: -150 | -100 | -50 | 0 | 50 | 100 | 150;
+  staffPriceAdjustCents: number;
+  staffPriceAdjustText: string;
   unitPriceCents: number;
   note: string;
 };
 
-const PRICE_ADJUSTS = [-150, -100, -50, 0, 50, 100, 150] as const;
+function formatAdjustText(cents: number) {
+  if (!cents) return "0";
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  const euros = Math.floor(abs / 100);
+  const rest = abs % 100;
+  return rest ? `${sign}${euros},${String(rest).padStart(2, "0").replace(/0$/, "")}` : `${sign}${euros}`;
+}
+
+function parseStaffAdjustCents(raw: string) {
+  const text = raw.trim().replace(",", ".");
+  if (!text || text === "-" || text === "+" || text === "." || text === "-." || text === "+.") return null;
+  if (!/^[+-]?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(text)) return null;
+  const cents = Math.round(Number(text) * 100);
+  if (!Number.isFinite(cents)) return null;
+  if (cents === 0) return 0;
+  if (Math.abs(cents) < 50 || Math.abs(cents) > 300) return null;
+  return cents;
+}
 
 function extraCountsTowardIncluded(name: string) {
   return !/k[aä]serandf[uü]llung/i.test(name.trim());
@@ -308,6 +327,7 @@ export function PhoneOrderDesk() {
       choiceNames: chosen.choiceGroups.flatMap((group) => (group.required && group.options[0]?.label ? [group.options[0].label] : [])),
       discountPercent: 0,
       staffPriceAdjustCents: 0,
+      staffPriceAdjustText: "0",
       unitPriceCents: localUnitCents(chosen, choiceOptionIds, []),
       note: "",
     }]);
@@ -503,6 +523,7 @@ export function PhoneOrderDesk() {
       }),
       discountPercent: 0,
       staffPriceAdjustCents: 0,
+      staffPriceAdjustText: "0",
       unitPriceCents: localUnitCents(chosen, choiceOptionIds, extraIds),
       note: itemNote.trim(),
     }]);
@@ -869,9 +890,22 @@ export function PhoneOrderDesk() {
                   </select>
                 </label>
                 <label className="text-neutral-500">Zutatenpreis
-                  <select value={line.staffPriceAdjustCents} onChange={(event) => setLines((current) => current.map((item) => item.key === line.key ? { ...item, staffPriceAdjustCents: Number(event.target.value) as Line["staffPriceAdjustCents"] } : item))} className="mt-1 block rounded border border-neutral-200 px-2 py-1">
-                    {PRICE_ADJUSTS.map((cents) => <option key={cents} value={cents}>{cents === 0 ? "0,00 €" : `${cents > 0 ? "+" : "−"}${formatEuro(Math.abs(cents))}`}</option>)}
-                  </select>
+                  <input
+                    value={line.staffPriceAdjustText}
+                    inputMode="decimal"
+                    placeholder="0,5 bis 3"
+                    onChange={(event) => {
+                      const text = event.target.value;
+                      const cents = parseStaffAdjustCents(text);
+                      setLines((current) => current.map((item) => item.key === line.key ? { ...item, staffPriceAdjustText: text, staffPriceAdjustCents: cents ?? item.staffPriceAdjustCents } : item));
+                    }}
+                    onBlur={() => setLines((current) => current.map((item) => {
+                      if (item.key !== line.key) return item;
+                      const cents = parseStaffAdjustCents(item.staffPriceAdjustText) ?? item.staffPriceAdjustCents;
+                      return { ...item, staffPriceAdjustCents: cents, staffPriceAdjustText: formatAdjustText(cents) };
+                    }))}
+                    className="mt-1 block w-24 rounded border border-neutral-200 px-2 py-1"
+                  />
                 </label>
                 <button type="button" className="text-[#C8102E]" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>Entfernen</button>
               </div>

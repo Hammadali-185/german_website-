@@ -54,7 +54,13 @@ export function presentOrder<T extends { publicNumber: number; trackingTokenHash
 }
 
 const STAFF_PERCENTS = new Set([5, 10, 15, 20]);
-const STAFF_ADJUSTS = new Set([-150, -100, -50, 0, 50, 100, 150]);
+
+function staffAdjustCents(value: number | undefined) {
+  const cents = value ?? 0;
+  if (!Number.isInteger(cents) || cents < -300 || cents > 300) return 0;
+  if (cents !== 0 && Math.abs(cents) < 50) return 0;
+  return cents;
+}
 
 export async function priceItems(items: CartItem[], options?: { allowStaffDiscount?: boolean }) {
   await ensureDiscountStorage();
@@ -121,7 +127,7 @@ export async function priceItems(items: CartItem[], options?: { allowStaffDiscou
           lineTotalCents: discountBaseCents(original.unitPriceCents, staff) * item.quantity,
         }
       : priceLine({ ...shared, basePriceCents: discountBaseCents(originalBaseCents, catalog) });
-    const adjust = options?.allowStaffDiscount && STAFF_ADJUSTS.has(item.staffPriceAdjustCents ?? 0) ? item.staffPriceAdjustCents ?? 0 : 0;
+    const adjust = options?.allowStaffDiscount ? staffAdjustCents(item.staffPriceAdjustCents) : 0;
     const unitPriceCents = Math.max(0, discounted.unitPriceCents + adjust);
     const priced = { ...discounted, unitPriceCents, lineTotalCents: unitPriceCents * item.quantity };
     lines.push({
