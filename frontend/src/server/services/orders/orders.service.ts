@@ -57,7 +57,7 @@ const STAFF_PERCENTS = new Set([5, 10, 15, 20]);
 
 function staffAdjustCents(value: number | undefined) {
   const cents = value ?? 0;
-  if (!Number.isInteger(cents) || cents < -300 || cents > 300) return 0;
+  if (!Number.isInteger(cents) || cents < -100000 || cents > 100000) return 0;
   if (cents !== 0 && Math.abs(cents) < 50) return 0;
   return cents;
 }

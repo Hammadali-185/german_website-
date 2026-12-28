@@ -82,7 +82,7 @@ function parseStaffAdjustCents(raw: string) {
   const cents = Math.round(Number(text) * 100);
   if (!Number.isFinite(cents)) return null;
   if (cents === 0) return 0;
-  if (Math.abs(cents) < 50 || Math.abs(cents) > 300) return null;
+  if (Math.abs(cents) < 50 || Math.abs(cents) > 100000) return null;
   return cents;
 }
 
@@ -893,7 +893,7 @@ export function PhoneOrderDesk() {
                   <input
                     value={line.staffPriceAdjustText}
                     inputMode="decimal"
-                    placeholder="0,5 bis 3"
+                    placeholder="0,5"
                     onChange={(event) => {
                       const text = event.target.value;
                       const cents = parseStaffAdjustCents(text);
@@ -904,7 +904,7 @@ export function PhoneOrderDesk() {
                       const cents = parseStaffAdjustCents(item.staffPriceAdjustText) ?? item.staffPriceAdjustCents;
                       return { ...item, staffPriceAdjustCents: cents, staffPriceAdjustText: formatAdjustText(cents) };
                     }))}
-                    className="mt-1 block w-24 rounded border border-neutral-200 px-2 py-1"
+                    className="mt-1 block w-28 rounded border border-neutral-200 px-2 py-1"
                   />
                 </label>
                 <button type="button" className="text-[#C8102E]" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>Entfernen</button>

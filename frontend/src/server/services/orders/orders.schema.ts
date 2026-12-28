@@ -8,7 +8,7 @@ export const cartItemSchema = z.object({
   extraIds: z.array(z.string()).default([]),
   note: z.string().trim().max(200).optional(),
   discountPercent: z.union([z.literal(0), z.literal(5), z.literal(10), z.literal(15), z.literal(20)]).optional(),
-  staffPriceAdjustCents: z.number().int().min(-300).max(300).refine((value) => value === 0 || Math.abs(value) >= 50, "Zutatenpreis muss 0 oder zwischen 0,50 € und 3,00 € liegen.").optional(),
+  staffPriceAdjustCents: z.number().int().min(-100000).max(100000).refine((value) => value === 0 || Math.abs(value) >= 50, "Zutatenpreis muss 0 oder mindestens 0,50 € sein.").optional(),
 });
 
 export const quoteSchema = z.object({

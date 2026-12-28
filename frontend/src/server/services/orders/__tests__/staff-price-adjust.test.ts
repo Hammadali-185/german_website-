@@ -26,13 +26,13 @@ describe("staff price adjust", () => {
     };
     const staff = await priceItems([item], { allowStaffDiscount: true });
     const publicPrice = await priceItems([item]);
-    const raised = await priceItems([{ ...item, staffPriceAdjustCents: 300 }], { allowStaffDiscount: true });
+    const raised = await priceItems([{ ...item, staffPriceAdjustCents: 450 }], { allowStaffDiscount: true });
     const discounted = await priceItems([{ ...item, discountPercent: 10, staffPriceAdjustCents: -100 }], { allowStaffDiscount: true });
-    const floored = await priceItems([{ ...item, staffPriceAdjustCents: -300 }], { allowStaffDiscount: true });
+    const floored = await priceItems([{ ...item, staffPriceAdjustCents: -450 }], { allowStaffDiscount: true });
     expect(staff.lines[0]?.priced.unitPriceCents).toBe(publicPrice.lines[0]!.priced.unitPriceCents + 50);
-    expect(raised.lines[0]?.priced.unitPriceCents).toBe(publicPrice.lines[0]!.priced.unitPriceCents + 300);
+    expect(raised.lines[0]?.priced.unitPriceCents).toBe(publicPrice.lines[0]!.priced.unitPriceCents + 450);
     expect(publicPrice.lines[0]?.priced.unitPriceCents).toBe((await priceItems([{ ...item, staffPriceAdjustCents: 0 }])).lines[0]?.priced.unitPriceCents);
-    expect((await priceItems([{ ...item, staffPriceAdjustCents: 300 }])).lines[0]?.priced.unitPriceCents).toBe(publicPrice.lines[0]!.priced.unitPriceCents);
+    expect((await priceItems([{ ...item, staffPriceAdjustCents: 450 }])).lines[0]?.priced.unitPriceCents).toBe(publicPrice.lines[0]!.priced.unitPriceCents);
     const staffTen = Math.round((publicPrice.lines[0]!.priced.unitPriceCents * 90) / 100);
     expect(discounted.lines[0]?.priced.unitPriceCents).toBe(Math.max(0, staffTen - 100));
     expect(floored.lines[0]?.priced.unitPriceCents).toBeGreaterThanOrEqual(0);
