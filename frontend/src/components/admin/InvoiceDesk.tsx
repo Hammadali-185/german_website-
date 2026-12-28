@@ -3,7 +3,6 @@
 import { api } from "@/lib/api";
 import { formatEuro, formatGermanDate } from "@/lib/format";
 import { startPolling } from "@/lib/order-sync-client";
-import { orderCode } from "@pizzablitz/shared";
 import { useEffect, useRef, useState } from "react";
 import { InvoiceDocument, type InvoiceView } from "./InvoiceDocument";
 
@@ -94,7 +93,7 @@ export function InvoiceDesk() {
       {notice ? <p className="rounded-2xl border border-forest/10 bg-white p-4 text-sm">{notice}</p> : null}
       <div className="flex flex-wrap items-end gap-2 rounded-2xl border border-forest/10 bg-white p-4">
         <label className="text-sm">Auftrag
-          <input className="mt-1 block rounded-xl border border-forest/15 px-3 py-2" value={reference} onChange={(event) => setReference(event.target.value)} placeholder="PB-0004" />
+          <input className="mt-1 block rounded-xl border border-forest/15 px-3 py-2" value={reference} onChange={(event) => setReference(event.target.value)} placeholder="Kunde oder Rechnung" />
         </label>
         <button
           className="rounded-full bg-forest px-4 py-2 text-sm text-white"
@@ -149,7 +148,7 @@ export function InvoiceDesk() {
         </form>
       ) : null}
       <form className="grid gap-2 rounded-2xl border border-forest/10 bg-white p-4 md:grid-cols-4" onSubmit={(event) => event.preventDefault()}>
-        <input className="rounded-xl border border-forest/15 px-3 py-2 text-sm" placeholder="Nummer, Auftrag, Name, E-Mail" value={q} onChange={(event) => { setPage(1); setQ(event.target.value); }} />
+        <input className="rounded-xl border border-forest/15 px-3 py-2 text-sm" placeholder="Rechnung, Name, E-Mail" value={q} onChange={(event) => { setPage(1); setQ(event.target.value); }} />
         <select className="rounded-xl border border-forest/15 px-3 py-2 text-sm" value={paymentStatus} onChange={(event) => { setPage(1); setPaymentStatus(event.target.value); }}>
           <option value="">Zahlungsstatus</option>
           <option value="PAID">Bezahlt</option>
@@ -182,7 +181,6 @@ export function InvoiceDesk() {
           <thead className="border-b border-forest/10 text-mute">
             <tr>
               <th className="px-3 py-3">Rechnung</th>
-              <th>Auftrag</th>
               <th>Kunde</th>
               <th>Datum</th>
               <th>Zahlung</th>
@@ -196,7 +194,6 @@ export function InvoiceDesk() {
             {data?.items.map((invoice) => (
               <tr key={invoice.id} className="border-b border-forest/5">
                 <td className="px-3 py-3 font-medium">{invoice.number}</td>
-                <td>{orderCode(invoice.orderPublicNumber)}</td>
                 <td>{invoice.customerName}</td>
                 <td>{formatGermanDate(invoice.issuedAt)}</td>
                 <td>{methodLabel[invoice.paymentMethod] ?? invoice.paymentMethod}<br />{paymentLabel[invoice.paymentStatus] ?? invoice.paymentStatus}</td>
@@ -211,7 +208,7 @@ export function InvoiceDesk() {
                 </td>
               </tr>
             ))}
-            {data && data.items.length === 0 ? <tr><td className="px-3 py-6 text-mute" colSpan={9}>Keine Rechnungen für diese Auswahl.</td></tr> : null}
+            {data && data.items.length === 0 ? <tr><td className="px-3 py-6 text-mute" colSpan={8}>Keine Rechnungen für diese Auswahl.</td></tr> : null}
           </tbody>
         </table>
       </div>

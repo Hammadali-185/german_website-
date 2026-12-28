@@ -2,7 +2,6 @@
 
 import { api } from "@/lib/api";
 import { formatEuro } from "@/lib/format";
-import { orderCode } from "@pizzablitz/shared";
 import { useEffect, useState } from "react";
 
 type Coupon = {
@@ -135,7 +134,7 @@ export function CouponDesk({ refreshKey = 0 }: { refreshKey?: number }) {
       <aside className="rounded-2xl border border-forest/10 bg-white p-4 shadow-[0_12px_40px_rgba(16,36,28,0.06)]">
         <h2 className="font-display text-2xl leading-none">Einlösungen</h2>
         {history.map((entry) => (
-          <p key={entry.id} className="mt-3 border-b border-forest/5 pb-2 text-sm">{orderCode(entry.order.publicNumber)} · {formatEuro(entry.discountCents)} · {entry.order.status}<br />{entry.order.customerPhone}</p>
+          <p key={entry.id} className="mt-3 border-b border-forest/5 pb-2 text-sm">{formatEuro(entry.discountCents)} · {entry.order.status}<br />{entry.order.customerPhone}</p>
         ))}
         {!selected ? <p className="mt-3 text-sm text-mute">Gutschein auswählen.</p> : null}
       </aside>

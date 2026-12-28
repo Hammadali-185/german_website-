@@ -92,6 +92,7 @@ export async function staffProduct(id: string) {
       label: variant.label,
       detail: variant.detail,
       priceCents: variant.priceCents,
+      includedExtraCount: variant.includedExtraCount,
       choiceGroups: variant.choiceGroups.map((group) => ({
         id: group.id,
         name: group.name,

@@ -14,7 +14,6 @@ type Customer = {
   orderCount: number;
   spendingCents: number;
   latestAt: string;
-  latestOrderCode: string;
   account: { id: string; email: string | null; firstName: string | null; lastName: string | null } | null;
 };
 type HistoryOrder = { id: string; orderCode: string; status: string; fulfillment: string; totalCents: number; createdAt: string };
@@ -74,7 +73,7 @@ export function CustomerDesk({ refreshKey = 0 }: { refreshKey?: number }) {
                   <td>{customer.email || "—"}</td>
                   <td>{customer.orderCount}</td>
                   <td>{formatEuro(customer.spendingCents)}</td>
-                  <td>{customer.latestOrderCode}<br /><span className="text-neutral-500">{new Date(customer.latestAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}</span></td>
+                  <td>{new Date(customer.latestAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}</td>
                 </tr>
               ))}
             </tbody>
@@ -99,7 +98,7 @@ export function CustomerDesk({ refreshKey = 0 }: { refreshKey?: number }) {
             <p className="mt-2 text-sm">{selected.orderCount} Bestellungen · {formatEuro(selected.spendingCents)} ohne Abgelehnte und Stornierte</p>
             <ul className="mt-4 space-y-2 text-sm">
               {history?.items.map((order) => (
-                <li key={order.id} className="border-b border-neutral-100 pb-2">{order.orderCode} · {statusLabel(order.status, order.fulfillment)} · {formatEuro(order.totalCents)}</li>
+                <li key={order.id} className="border-b border-neutral-100 pb-2">{statusLabel(order.status, order.fulfillment)} · {formatEuro(order.totalCents)}</li>
               ))}
             </ul>
           </>

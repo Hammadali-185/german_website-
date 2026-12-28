@@ -106,7 +106,7 @@ export function ArchiveDesk({ onLocked }: { onLocked: () => void }) {
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-sm">Suche
-          <input value={q} onChange={(event) => { setQ(event.target.value); setPage(1); }} placeholder="Nummer, Name, Telefon, E-Mail" className="mt-1 block w-64 rounded-lg border border-neutral-200 px-3 py-2" />
+          <input value={q} onChange={(event) => { setQ(event.target.value); setPage(1); }} placeholder="Name, Telefon, E-Mail" className="mt-1 block w-64 rounded-lg border border-neutral-200 px-3 py-2" />
         </label>
         <label className="text-sm">Status
           <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }} className="mt-1 block rounded-lg border border-neutral-200 px-2 py-2">
@@ -176,8 +176,8 @@ export function ArchiveDesk({ onLocked }: { onLocked: () => void }) {
                   <td className="p-3" onClick={(event) => event.stopPropagation()}>
                     <input type="checkbox" checked={selected.includes(order.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, order.id] : current.filter((id) => id !== order.id))} />
                   </td>
-                  <td className="p-3 font-medium">{order.orderCode}</td>
-                  <td>{order.customerFirstName} {order.customerLastName}<br /><span className="text-neutral-500">{order.customerPhone}</span></td>
+                  <td className="p-3 font-medium">{order.customerFirstName} {order.customerLastName}</td>
+                  <td>{order.customerPhone}</td>
                   <td>{sourceLabel[order.source ?? "WEBSITE"] ?? order.source}</td>
                   <td>{when(order.archivedAt)}</td>
                   <td>{formatEuro(order.totalCents)}</td>
@@ -186,7 +186,7 @@ export function ArchiveDesk({ onLocked }: { onLocked: () => void }) {
                   <tr className="border-b border-neutral-100 bg-neutral-50">
                     <td colSpan={6} className="p-4">
                       <ArchiveDetail order={detail} busy={busy} onDelete={() => {
-                        if (window.confirm(`Bestellung ${detail.orderCode} endgültig aus der Datenbank löschen? Das kann nicht rückgängig gemacht werden.`)) void purge({ ids: [detail.id] });
+                        if (window.confirm(`Bestellung von ${detail.customerFirstName} ${detail.customerLastName} endgültig aus der Datenbank löschen? Das kann nicht rückgängig gemacht werden.`)) void purge({ ids: [detail.id] });
                       }} />
                     </td>
                   </tr>
@@ -230,7 +230,7 @@ function ArchiveDetail({ order, onDelete, busy }: { order: ArchiveOrder; onDelet
       </div>
       <div>
         <p className="text-xs uppercase tracking-wide text-neutral-500">Bestellung</p>
-        <p className="mt-1">{order.orderCode} · {when(order.createdAt)} · {sourceLabel[order.source ?? "WEBSITE"]}</p>
+        <p className="mt-1">{when(order.createdAt)} · {sourceLabel[order.source ?? "WEBSITE"]}</p>
         <p>{order.fulfillment === "DELIVERY" ? "Lieferung" : "Abholung"} · {statusLabel(order.status, order.fulfillment)}</p>
         <p>Zahlung: {payLabel[order.payment?.method ?? ""] ?? order.payment?.method ?? "—"} · {payStatus[order.payment?.status ?? ""] ?? order.payment?.status ?? "—"}</p>
         <p>Archiviert: {when(order.archivedAt)}{order.archivedBy ? ` von ${order.archivedBy.firstName} ${order.archivedBy.lastName}` : ""}</p>

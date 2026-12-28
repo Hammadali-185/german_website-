@@ -3,8 +3,8 @@ import { prisma } from "@/server/db/prisma";
 import { HttpError } from "@/server/utils/http";
 import { listAdminNotifications, markAdminNotificationsRead } from "@/server/services/orders/notifications.service";
 import { markPaypalPaymentFailed, verifyPaypalPayment, withPaypalPresentation } from "@/server/services/payments/paypal-manual.service";
-import { collectCashPayment, createOrder, deleteAdminOrders, presentOrder, updateOrderStatus } from "@/server/services/orders/orders.service";
-import { orderSchema } from "@/server/services/orders/orders.schema";
+import { collectCashPayment, createOrder, deleteAdminOrders, presentOrder, quoteOrder, updateOrderStatus } from "@/server/services/orders/orders.service";
+import { orderSchema, quoteSchema } from "@/server/services/orders/orders.schema";
 import { ensureOrderArchiveStorage } from "@/server/services/orders/order-archive-schema";
 import { getAnalytics } from "@/server/services/admin/analytics.service";
 import { couponRedemptions, deleteUnusedCoupon, listCoupons, normalizeCouponCode, rethrowCouponWrite } from "@/server/services/admin/coupons.service";
@@ -379,6 +379,9 @@ export async function handleAdminRequest(input: {
   }
   if (method === "GET" && path[0] === "phone-orders" && path[1] === "products" && path.length === 3) {
     return { body: await staffProduct(path[2]!) };
+  }
+  if (method === "POST" && join === "phone-orders/quote") {
+    return { body: await quoteOrder(quoteSchema.parse(body), { allowStaffDiscount: true }) };
   }
   if (method === "POST" && join === "phone-orders") {
     const parsed = orderSchema.parse(body);

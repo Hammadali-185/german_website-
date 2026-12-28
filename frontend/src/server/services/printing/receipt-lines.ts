@@ -147,14 +147,14 @@ function orderDataLines(invoice: InvoiceView, width: number): ReceiptLine[] {
     text: `${label}${method}${" ".repeat(pad)}${fon}`.trimEnd(),
     parts: [
       { text: label },
-      { text: method, bold: true, heavy: true },
+      { text: method, bold: true },
       { text: `${" ".repeat(pad)}${fon}` },
     ],
   };
 
   return [
     { text: "" },
-    { text: "Auftragsdaten", bold: true, heavy: true },
+    { text: "Auftragsdaten", bold: true },
     side(`Zeit: ${when.date}`, "E-Mail"),
     side(when.time, emailLines[0] ?? ""),
     ...emailLines.slice(1).map((line) => side("", line)),
@@ -354,8 +354,8 @@ function addressBlock(invoice: InvoiceView, width: number, delivery: boolean): R
   ];
   return [
     { text: "" },
-    { text: delivery ? "An / Lieferung" : "Kunde", bold: true, heavy: true, compact: true },
-    ...rows.flatMap((text) => plain(text, width, { heavy: true, compact: true })),
+    { text: delivery ? "An / Lieferung" : "Kunde", bold: true, compact: true },
+    ...rows.flatMap((text) => plain(text, width, { compact: true })),
   ];
 }
 
@@ -393,7 +393,7 @@ export function buildThermalReceipt(invoice: InvoiceView, paper: ThermalPaper, i
   body.push(...addressBlock(invoice, width, delivery));
 
   body.push(rule(width));
-  body.push(...tableHeader(width).map((text) => ({ text, bold: true, heavy: true })));
+  body.push(...tableHeader(width).map((text) => ({ text, bold: true })));
   body.push(rule(width));
   for (const item of items ?? invoice.items.map(receiptItemFromInvoiceLine)) {
     body.push(...itemRows(item, width).map((text) => ({ text })));
@@ -436,7 +436,7 @@ export function buildThermalTestReceipt(paper: ThermalPaper, printerName: string
       ...plain(`Zeit: ${berlinDateTime(new Date().toISOString())}`, width),
       { text: ruler },
       ...plain("Umlaute: Ä Ö Ü ä ö ü ß", width),
-      ...tableHeader(width).map((text) => ({ text, bold: true, heavy: true })),
+      ...tableHeader(width).map((text) => ({ text, bold: true })),
       ...itemRows(
         {
           sku: "220",

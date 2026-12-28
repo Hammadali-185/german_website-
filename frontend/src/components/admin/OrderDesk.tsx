@@ -210,7 +210,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
 
   async function removeOrder(order: DeskOrder) {
     if (deleting) return;
-    if (!window.confirm(`Bestellung ${order.orderCode} ins geschützte Archiv verschieben? Sie bleibt gespeichert und verschwindet nur aus dieser Liste.`)) return;
+    if (!window.confirm(`Bestellung von ${order.customerFirstName} ${order.customerLastName} ins geschützte Archiv verschieben? Sie bleibt gespeichert und verschwindet nur aus dieser Liste.`)) return;
     setDeleting(order.id);
     setError("");
     try {
@@ -269,7 +269,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-sm">Suche
-          <input value={q} onChange={(event) => { setQ(event.target.value); resetPage(); }} placeholder="Nummer, Name, Telefon" className="mt-1 block w-56 rounded-lg border border-neutral-200 px-3 py-2" />
+          <input value={q} onChange={(event) => { setQ(event.target.value); resetPage(); }} placeholder="Name, Telefon" className="mt-1 block w-56 rounded-lg border border-neutral-200 px-3 py-2" />
         </label>
         {mode === "orders" ? (
           <>
@@ -349,14 +349,14 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-neutral-200 text-neutral-500">
               <tr>
-                <th className="p-3">Bestellung</th><th>Kunde</th><th>{mode === "deliveries" ? "Adresse" : "Art"}</th><th>Zeit</th><th>Status</th><th>Summe</th>{mode === "orders" ? <th className="w-12 p-3"><span className="sr-only">Löschen</span></th> : null}
+                <th className="p-3">Kunde</th><th>Telefon</th><th>{mode === "deliveries" ? "Adresse" : "Art"}</th><th>Zeit</th><th>Status</th><th>Summe</th>{mode === "orders" ? <th className="w-12 p-3"><span className="sr-only">Löschen</span></th> : null}
               </tr>
             </thead>
             <tbody>
               {data?.items.map((order) => (
                 <tr key={order.id} onClick={() => setSelectedId(order.id)} className={`cursor-pointer border-b border-neutral-100 ${isFresh(order, freshIds) ? "bg-[#C8102E]/10" : selected?.id === order.id ? "bg-neutral-50" : ""}`}>
-                  <td className="p-3 font-medium">{order.orderCode}{isFresh(order, freshIds) ? <span className="ml-2 rounded-full bg-[#C8102E] px-2 py-0.5 text-[11px] text-white">Neu</span> : null}{mode === "orders" && order.source && order.source !== "WEBSITE" ? <span className="ml-2 text-xs text-neutral-500">{order.source === "PHONE" ? "Telefon" : "Vor Ort"}</span> : null}</td>
-                  <td>{order.customerFirstName} {order.customerLastName}<br /><span className="text-neutral-500">{order.customerPhone}</span></td>
+                  <td className="p-3 font-medium">{order.customerFirstName} {order.customerLastName}{isFresh(order, freshIds) ? <span className="ml-2 rounded-full bg-[#C8102E] px-2 py-0.5 text-[11px] text-white">Neu</span> : null}{mode === "orders" && order.source && order.source !== "WEBSITE" ? <span className="ml-2 text-xs text-neutral-500">{order.source === "PHONE" ? "Telefon" : "Vor Ort"}</span> : null}</td>
+                  <td>{order.customerPhone}</td>
                   <td>{mode === "deliveries" ? <>{order.street}, {order.postalCode} {order.city}<br /><span className="text-neutral-500">{order.deliveryArea?.locality ?? "—"}{typeof order.distanceKm === "number" ? ` · ${order.distanceKm.toLocaleString("de-DE", { maximumFractionDigits: 1 })} km` : ""} · {formatEuro(order.deliveryFeeCents)}</span></> : (order.fulfillment === "DELIVERY" ? "Lieferung" : "Abholung")}</td>
                   <td>{berlinTime(order.createdAt)}</td>
                   <td>{statusLabel(order.status, order.fulfillment)}</td>
@@ -365,7 +365,7 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
                     <td className="p-3">
                       <button
                         type="button"
-                        aria-label={`Bestellung ${order.orderCode} archivieren`}
+                        aria-label={`Bestellung von ${order.customerFirstName} ${order.customerLastName} archivieren`}
                         disabled={deleting !== null}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -508,7 +508,7 @@ function OrderDetail({
   const payment = order.payment;
   return (
     <aside className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
-      <h2 className="font-display text-2xl">{order.orderCode}</h2>
+      <h2 className="font-display text-2xl">{order.customerFirstName} {order.customerLastName}</h2>
       <p className="text-sm text-neutral-500">{order.customerFirstName} {order.customerLastName} · {order.customerPhone}</p>
       {order.customerEmail ? <p className="text-sm text-neutral-500">{order.customerEmail}</p> : null}
       <OrderPrintActions orderId={order.id} />

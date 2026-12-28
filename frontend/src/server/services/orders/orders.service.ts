@@ -54,6 +54,7 @@ export function presentOrder<T extends { publicNumber: number; trackingTokenHash
 }
 
 const STAFF_PERCENTS = new Set([5, 10, 15, 20]);
+const STAFF_ADJUSTS = new Set([-150, -100, -50, 0, 50, 100, 150]);
 
 export async function priceItems(items: CartItem[], options?: { allowStaffDiscount?: boolean }) {
   await ensureDiscountStorage();
@@ -113,13 +114,16 @@ export async function priceItems(items: CartItem[], options?: { allowStaffDiscou
       quantity: item.quantity,
     };
     const original = priceLine({ ...shared, basePriceCents: originalBaseCents });
-    const priced = staff > 0
+    const discounted = staff > 0
       ? {
           ...original,
           unitPriceCents: discountBaseCents(original.unitPriceCents, staff),
           lineTotalCents: discountBaseCents(original.unitPriceCents, staff) * item.quantity,
         }
       : priceLine({ ...shared, basePriceCents: discountBaseCents(originalBaseCents, catalog) });
+    const adjust = options?.allowStaffDiscount && STAFF_ADJUSTS.has(item.staffPriceAdjustCents ?? 0) ? item.staffPriceAdjustCents ?? 0 : 0;
+    const unitPriceCents = Math.max(0, discounted.unitPriceCents + adjust);
+    const priced = { ...discounted, unitPriceCents, lineTotalCents: unitPriceCents * item.quantity };
     lines.push({
       variant,
       selectedChoices,
@@ -139,8 +143,8 @@ export async function priceItems(items: CartItem[], options?: { allowStaffDiscou
   return { lines, subtotalCents, productDiscountCents, originalSubtotalCents: subtotalCents + productDiscountCents };
 }
 
-export async function quoteOrder(input: z.infer<typeof quoteSchema>) {
-  const priced = await priceItems(input.items);
+export async function quoteOrder(input: z.infer<typeof quoteSchema>, options?: { allowStaffDiscount?: boolean }) {
+  const priced = await priceItems(input.items, options);
   const allowance = await assertOrderAllowed({
     fulfillment: input.fulfillment,
     subtotalCents: priced.subtotalCents,

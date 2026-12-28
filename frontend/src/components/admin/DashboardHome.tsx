@@ -103,9 +103,9 @@ export function DashboardHome({ refreshKey, live }: { refreshKey: number; live: 
       .catch(() => setOpen(null));
   }, [refreshKey]);
 
-  async function archiveOrder(order: { id: string; orderCode: string }) {
+  async function archiveOrder(order: { id: string; customerFirstName: string; customerLastName: string }) {
     if (deleting) return;
-    if (!window.confirm(`Bestellung ${order.orderCode} ins geschützte Archiv verschieben? Sie bleibt gespeichert und verschwindet nur aus dieser Liste.`)) return;
+    if (!window.confirm(`Bestellung von ${order.customerFirstName} ${order.customerLastName} ins geschützte Archiv verschieben? Sie bleibt gespeichert und verschwindet nur aus dieser Liste.`)) return;
     setDeleting(order.id);
     setError("");
     try {
@@ -177,7 +177,7 @@ export function DashboardHome({ refreshKey, live }: { refreshKey: number; live: 
                   return (
                     <li key={order.id} className="flex flex-wrap items-center justify-between gap-3 border-l-4 border-[#C8102E] px-4 py-3">
                       <div>
-                        <p className="font-medium">{order.orderCode} · {order.customerFirstName} {order.customerLastName}</p>
+                        <p className="font-medium">{order.customerFirstName} {order.customerLastName}</p>
                         <p className="text-sm text-neutral-500">{order.customerPhone} · {order.fulfillment === "DELIVERY" ? "Lieferung" : "Abholung"} · {new Date(order.createdAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}</p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -294,7 +294,7 @@ export function DashboardHome({ refreshKey, live }: { refreshKey: number; live: 
                 <ul className="divide-y divide-neutral-100 text-sm">
                   {data.latest.map((order) => (
                     <li key={order.id} className={`flex items-center justify-between gap-3 px-4 py-3 ${order.status === "PENDING" ? "bg-[#C8102E]/5" : ""}`}>
-                      <span>{order.orderCode} · {order.customerFirstName} {order.customerLastName}<br /><span className="text-neutral-500">{statusLabel(order.status, order.fulfillment)}</span></span>
+                      <span>{order.customerFirstName} {order.customerLastName}<br /><span className="text-neutral-500">{statusLabel(order.status, order.fulfillment)}</span></span>
                       <span className="flex items-center gap-2">
                         <span>{formatEuro(order.totalCents)}</span>
                         <ArchiveButton order={order} busy={deleting !== null} onArchive={archiveOrder} />
@@ -332,14 +332,14 @@ function ArchiveButton({
   busy,
   onArchive,
 }: {
-  order: { id: string; orderCode: string };
+  order: { id: string; customerFirstName: string; customerLastName: string };
   busy: boolean;
-  onArchive: (order: { id: string; orderCode: string }) => void;
+  onArchive: (order: { id: string; customerFirstName: string; customerLastName: string }) => void;
 }) {
   return (
     <button
       type="button"
-      aria-label={`Bestellung ${order.orderCode} archivieren`}
+      aria-label={`Bestellung von ${order.customerFirstName} ${order.customerLastName} archivieren`}
       disabled={busy}
       onClick={() => onArchive(order)}
       className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#C8102E] hover:bg-[#C8102E]/10 disabled:opacity-40"

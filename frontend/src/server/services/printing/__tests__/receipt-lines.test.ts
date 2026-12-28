@@ -82,13 +82,15 @@ describe("thermal receipt lines", () => {
     expect(text).toMatch(/Zahlart: Bar\s+Fon: 0176 1234567/);
     const zahlart = buildThermalReceipt(invoice, "ROLL_80").lines.find((line) => line.text.includes("Zahlart:"));
     expect(zahlart?.parts?.find((part) => part.text === "Bar")?.bold).toBe(true);
-    expect(zahlart?.parts?.find((part) => part.text === "Bar")?.heavy).toBe(true);
+    expect(zahlart?.parts?.find((part) => part.text === "Bar")?.heavy).toBeUndefined();
     expect(zahlart?.parts?.find((part) => part.text.startsWith("Zahlart:"))?.bold).toBeUndefined();
-    expect(buildThermalReceipt(invoice, "ROLL_80").lines.find((line) => line.text === "Auftragsdaten")?.heavy).toBe(true);
+    expect(buildThermalReceipt(invoice, "ROLL_80").lines.find((line) => line.text === "Auftragsdaten")?.heavy).toBeUndefined();
+    expect(text.match(/Auftragsdaten/g)).toHaveLength(1);
+    expect(text.match(/An \/ Lieferung/g)).toHaveLength(1);
     expect(text).toMatch(/^Anweisungen\n {2}Bitte klingeln - 2\. Stock, Tür links$/m);
     expect(text).toMatch(/^An \/ Lieferung\nJörg Maßmann\nHauptstraße 2\n76684 Östringen\nTel\.: 0176 1234567$/m);
     const address = buildThermalReceipt(invoice, "ROLL_80").lines.filter((line) => line.compact);
-    expect(address.every((line) => line.heavy && !line.tall)).toBe(true);
+    expect(address.every((line) => !line.heavy && !line.tall)).toBe(true);
     expect(text).toContain("34,00€");
   });
 
@@ -99,7 +101,8 @@ describe("thermal receipt lines", () => {
     expect(header).toMatch(/^Produkt\s+Nr\s+Mg\s+Preis\s+Summe$/);
     expect(header).toHaveLength(48);
     expect(receipt.lines.find((line) => line.text === header)?.bold).toBe(true);
-    expect(receipt.lines.find((line) => line.text === header)?.heavy).toBe(true);
+    expect(receipt.lines.find((line) => line.text === header)?.heavy).toBeUndefined();
+    expect(lines.filter((line) => line.startsWith("Produkt")).length).toBe(1);
     const spaetzle = lines.findIndex((line) => line.startsWith("Spätzle-Pfanne"));
     expect(lines[spaetzle]).toMatch(/^Spätzle-Pfanne\s+1\s+6,00€\s+6,00€$/);
     expect(lines[spaetzle]).toHaveLength(48);

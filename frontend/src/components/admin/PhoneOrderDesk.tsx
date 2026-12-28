@@ -42,6 +42,7 @@ type ProductDetail = {
     label: string;
     detail: string;
     priceCents: number;
+    includedExtraCount: number;
     choiceGroups: Array<{ id: string; name: string; required: boolean; options: Array<{ id: string; label: string; priceCents: number }> }>;
     extras: Array<{ id: string; name: string; priceCents: number }>;
   }>;
@@ -59,8 +60,39 @@ type Line = {
   choiceOptionIds: string[];
   choiceNames: string[];
   discountPercent: 0 | 5 | 10 | 15 | 20;
+  staffPriceAdjustCents: -150 | -100 | -50 | 0 | 50 | 100 | 150;
+  unitPriceCents: number;
   note: string;
 };
+
+const PRICE_ADJUSTS = [-150, -100, -50, 0, 50, 100, 150] as const;
+
+function extraCountsTowardIncluded(name: string) {
+  return !/k[aä]serandf[uü]llung/i.test(name.trim());
+}
+
+function localUnitCents(variant: ProductDetail["variants"][number], choiceOptionIds: string[], extraIds: string[]) {
+  const choiceCents = variant.choiceGroups.reduce((sum, group) => {
+    const option = group.options.find((item) => choiceOptionIds.includes(item.id));
+    return sum + (option?.priceCents ?? 0);
+  }, 0);
+  let freeUsed = 0;
+  let extraCents = 0;
+  for (const extra of variant.extras) {
+    if (!extraIds.includes(extra.id)) continue;
+    if (extraCountsTowardIncluded(extra.name) && freeUsed < variant.includedExtraCount) {
+      freeUsed += 1;
+      continue;
+    }
+    extraCents += extra.priceCents;
+  }
+  return variant.priceCents + choiceCents + extraCents;
+}
+
+function adjustedUnitCents(baseCents: number, discountPercent: number, adjustCents: number) {
+  const discounted = discountPercent ? staffUnitCents(baseCents, discountPercent) : baseCents;
+  return Math.max(0, discounted + adjustCents);
+}
 
 type Quote = {
   subtotalCents: number;
@@ -77,19 +109,23 @@ function staffUnitCents(cents: number, percent: number) {
   return Math.round((cents * (100 - percent)) / 100);
 }
 
-function phoneBill(quote: Quote, lines: Line[]) {
-  const rows = quote.lines ?? [];
-  if (rows.length !== lines.length) {
-    return { subtotal: quote.subtotalCents, discount: 0, delivery: quote.deliveryFeeCents, total: quote.subtotalCents + quote.deliveryFeeCents };
-  }
+function lineUnitCents(line: Line, row?: { originalUnitPriceCents: number; unitPriceCents: number }) {
+  if (row) return row.unitPriceCents;
+  return adjustedUnitCents(line.unitPriceCents, line.discountPercent, line.staffPriceAdjustCents);
+}
+
+function phoneBill(quote: Quote | null, lines: Line[], quoteFresh: boolean) {
+  const rows = quoteFresh ? quote?.lines ?? [] : [];
   const charged = lines.map((line, index) => {
-    const row = rows[index]!;
-    const unit = line.discountPercent ? staffUnitCents(row.originalUnitPriceCents, line.discountPercent) : row.unitPriceCents;
-    return { charged: unit * row.quantity, original: row.originalUnitPriceCents * row.quantity };
+    const row = rows.length === lines.length ? rows[index] : undefined;
+    const unit = lineUnitCents(line, row);
+    const original = (row?.originalUnitPriceCents ?? line.unitPriceCents) * line.quantity;
+    return { charged: unit * line.quantity, original };
   });
   const subtotal = charged.reduce((sum, row) => sum + row.charged, 0);
-  const discount = charged.reduce((sum, row) => sum + (row.original - row.charged), 0);
-  return { subtotal, discount, delivery: quote.deliveryFeeCents, total: subtotal + quote.deliveryFeeCents };
+  const discount = charged.reduce((sum, row) => sum + Math.max(0, row.original - row.charged), 0);
+  const delivery = quote?.deliveryFeeCents ?? 0;
+  return { subtotal, discount, delivery, total: subtotal + delivery };
 }
 
 const field = "mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2";
@@ -184,6 +220,7 @@ export function PhoneOrderDesk() {
   const [paypalOn, setPaypalOn] = useState(false);
   const [notes, setNotes] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
+  const [quotedKey, setQuotedKey] = useState("");
   const [quoteError, setQuoteError] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -270,6 +307,8 @@ export function PhoneOrderDesk() {
       choiceOptionIds,
       choiceNames: chosen.choiceGroups.flatMap((group) => (group.required && group.options[0]?.label ? [group.options[0].label] : [])),
       discountPercent: 0,
+      staffPriceAdjustCents: 0,
+      unitPriceCents: localUnitCents(chosen, choiceOptionIds, []),
       note: "",
     }]);
     setProduct(null);
@@ -385,18 +424,22 @@ export function PhoneOrderDesk() {
       choiceOptionIds: line.choiceOptionIds,
       extraIds: line.extraIds,
       discountPercent: line.discountPercent,
+      staffPriceAdjustCents: line.staffPriceAdjustCents,
     })),
   }), [fulfillment, postalCode, areaId, latitude, longitude, lines]);
 
+  const quoteKey = JSON.stringify(quoteBody);
+  const quoteFresh = Boolean(quote && quotedKey === quoteKey);
+
   useEffect(() => {
-    if (!lines.length) { setQuote(null); setQuoteError(""); return; }
+    if (!lines.length) { setQuote(null); setQuotedKey(""); setQuoteError(""); return; }
     const timer = window.setTimeout(() => {
-      api<Quote>("/api/orders/quote", { method: "POST", body: JSON.stringify(quoteBody) })
-        .then((next) => { setQuote(next); setQuoteError(""); })
-        .catch((caught) => { setQuote(null); setQuoteError(caught instanceof Error ? caught.message : "Die Summe konnte nicht berechnet werden."); });
+      api<Quote>("/api/admin/phone-orders/quote", { method: "POST", body: JSON.stringify(quoteBody) })
+        .then((next) => { setQuote(next); setQuotedKey(quoteKey); setQuoteError(""); })
+        .catch((caught) => { setQuote(null); setQuotedKey(""); setQuoteError(caught instanceof Error ? caught.message : "Die Summe konnte nicht berechnet werden."); });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [quoteBody, lines.length]);
+  }, [quoteBody, quoteKey, lines.length]);
 
   function applyCustomer(customer: DirectoryCustomer) {
     setCustomerId(customer.id || null);
@@ -459,6 +502,8 @@ export function PhoneOrderDesk() {
         return selected ? [selected.label] : [];
       }),
       discountPercent: 0,
+      staffPriceAdjustCents: 0,
+      unitPriceCents: localUnitCents(chosen, choiceOptionIds, extraIds),
       note: itemNote.trim(),
     }]);
     setProduct(null);
@@ -545,6 +590,7 @@ export function PhoneOrderDesk() {
     setPaymentMethod("CASH");
     setNotes("");
     setQuote(null);
+    setQuotedKey("");
     setQuoteError("");
     setError("");
     setSuccess("");
@@ -606,13 +652,15 @@ export function PhoneOrderDesk() {
             extraIds: line.extraIds,
             note: line.note,
             discountPercent: line.discountPercent,
+            staffPriceAdjustCents: line.staffPriceAdjustCents,
           })),
         }),
       });
-      setSuccess(`Bestellung ${order.orderCode} wurde gespeichert. Der Bon geht an den Drucker.`);
+      setSuccess("Bestellung wurde gespeichert. Der Bon geht an den Drucker.");
       setLines([]);
       setNotes("");
       setQuote(null);
+      setQuotedKey("");
       setKey(crypto.randomUUID());
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Die Bestellung wurde nicht erstellt.");
@@ -802,9 +850,9 @@ export function PhoneOrderDesk() {
         <h2 className="font-medium">Bestellung</h2>
         {lines.map((line, index) => {
           const extras = [...line.choiceNames, ...line.extraNames, line.note].filter(Boolean);
-          const row = quote?.lines?.[index];
-          const unit = row ? (line.discountPercent ? staffUnitCents(row.originalUnitPriceCents, line.discountPercent) : row.unitPriceCents) : null;
-          const lineTotal = unit == null ? null : unit * line.quantity;
+          const row = quoteFresh ? quote?.lines?.[index] : undefined;
+          const unit = lineUnitCents(line, row);
+          const lineTotal = unit * line.quantity;
           return (
             <div key={line.key} className="border-b border-neutral-100 pb-3 text-sm">
               <div className="flex flex-wrap items-end justify-between gap-2">
@@ -820,9 +868,14 @@ export function PhoneOrderDesk() {
                     <option value={20}>20 %</option>
                   </select>
                 </label>
+                <label className="text-neutral-500">Zutatenpreis
+                  <select value={line.staffPriceAdjustCents} onChange={(event) => setLines((current) => current.map((item) => item.key === line.key ? { ...item, staffPriceAdjustCents: Number(event.target.value) as Line["staffPriceAdjustCents"] } : item))} className="mt-1 block rounded border border-neutral-200 px-2 py-1">
+                    {PRICE_ADJUSTS.map((cents) => <option key={cents} value={cents}>{cents === 0 ? "0,00 €" : `${cents > 0 ? "+" : "−"}${formatEuro(Math.abs(cents))}`}</option>)}
+                  </select>
+                </label>
                 <button type="button" className="text-[#C8102E]" onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>Entfernen</button>
               </div>
-              <p className="mt-2">{line.name}{line.variantLabel ? ` · ${line.variantLabel}` : ""}{lineTotal != null ? ` · ${formatEuro(lineTotal)}` : ""}</p>
+              <p className="mt-2">{line.name}{line.variantLabel ? ` · ${line.variantLabel}` : ""} · {formatEuro(lineTotal)}</p>
               {extras.length ? <p className="text-neutral-500">{extras.join(", ")}</p> : null}
             </div>
           );
@@ -833,12 +886,12 @@ export function PhoneOrderDesk() {
           <button type="button" onClick={() => setPaymentMethod("CASH")} className={`rounded-lg px-3 py-2 text-sm ${paymentMethod === "CASH" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>Barzahlung</button>
           {paypalOn ? <button type="button" onClick={() => setPaymentMethod("PAYPAL")} className={`rounded-lg px-3 py-2 text-sm ${paymentMethod === "PAYPAL" ? "bg-[#1C1F22] text-white" : "border border-neutral-200"}`}>PayPal</button> : null}
         </div>
-        {quote ? (
+        {lines.length ? (
           <div className="text-sm">
-            <p>Zwischensumme {formatEuro(phoneBill(quote, lines).subtotal)}</p>
-            {phoneBill(quote, lines).discount ? <p>Rabatt {formatEuro(phoneBill(quote, lines).discount)}</p> : null}
-            <p>Lieferung {formatEuro(phoneBill(quote, lines).delivery)}</p>
-            <p className="mt-1 font-medium">Summe {formatEuro(phoneBill(quote, lines).total)}</p>
+            <p>Zwischensumme {formatEuro(phoneBill(quote, lines, quoteFresh).subtotal)}</p>
+            {phoneBill(quote, lines, quoteFresh).discount ? <p>Rabatt {formatEuro(phoneBill(quote, lines, quoteFresh).discount)}</p> : null}
+            <p>Lieferung {formatEuro(phoneBill(quote, lines, quoteFresh).delivery)}</p>
+            <p className="mt-1 font-medium">Summe {formatEuro(phoneBill(quote, lines, quoteFresh).total)}</p>
           </div>
         ) : null}
         {quoteError ? <p className="text-sm text-[#C8102E]">{quoteError}</p> : null}

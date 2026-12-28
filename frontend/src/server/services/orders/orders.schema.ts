@@ -8,6 +8,7 @@ export const cartItemSchema = z.object({
   extraIds: z.array(z.string()).default([]),
   note: z.string().trim().max(200).optional(),
   discountPercent: z.union([z.literal(0), z.literal(5), z.literal(10), z.literal(15), z.literal(20)]).optional(),
+  staffPriceAdjustCents: z.union([z.literal(-150), z.literal(-100), z.literal(-50), z.literal(0), z.literal(50), z.literal(100), z.literal(150)]).optional(),
 });
 
 export const quoteSchema = z.object({
