@@ -68,11 +68,15 @@ type Line = {
 
 function formatAdjustText(cents: number) {
   if (!cents) return "0";
-  const sign = cents < 0 ? "-" : "";
-  const abs = Math.abs(cents);
-  const euros = Math.floor(abs / 100);
-  const rest = abs % 100;
-  return rest ? `${sign}${euros},${String(rest).padStart(2, "0").replace(/0$/, "")}` : `${sign}${euros}`;
+  return String(cents / 100);
+}
+
+function stepStaffAdjustCents(current: number, direction: 1 | -1) {
+  const next = current + direction * 50;
+  if (next === 0) return 0;
+  if (Math.abs(next) < 50) return direction < 0 ? -50 : 50;
+  if (Math.abs(next) > 100000) return current;
+  return next;
 }
 
 function parseStaffAdjustCents(raw: string) {
@@ -891,13 +895,21 @@ export function PhoneOrderDesk() {
                 </label>
                 <label className="text-neutral-500">Zutatenpreis
                   <input
+                    type="number"
+                    step={0.5}
                     value={line.staffPriceAdjustText}
                     inputMode="decimal"
-                    placeholder="0,5"
+                    placeholder="0.5"
                     onChange={(event) => {
                       const text = event.target.value;
                       const cents = parseStaffAdjustCents(text);
                       setLines((current) => current.map((item) => item.key === line.key ? { ...item, staffPriceAdjustText: text, staffPriceAdjustCents: cents ?? item.staffPriceAdjustCents } : item));
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                      event.preventDefault();
+                      const cents = stepStaffAdjustCents(line.staffPriceAdjustCents, event.key === "ArrowUp" ? 1 : -1);
+                      setLines((current) => current.map((item) => item.key === line.key ? { ...item, staffPriceAdjustCents: cents, staffPriceAdjustText: formatAdjustText(cents) } : item));
                     }}
                     onBlur={() => setLines((current) => current.map((item) => {
                       if (item.key !== line.key) return item;
