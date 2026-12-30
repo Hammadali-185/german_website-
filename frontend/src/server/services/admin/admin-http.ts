@@ -20,7 +20,7 @@ import {
   permanentlyDeleteArchived,
   unlockArchive,
 } from "@/server/services/admin/archive.service";
-import { directoryHistory, searchDirectory, searchDirectoryAddresses, updateDirectoryCustomer } from "@/server/services/customers/customer-directory";
+import { directoryHistory, saveDirectoryCustomer, searchDirectory, searchDirectoryAddresses, updateDirectoryCustomer } from "@/server/services/customers/customer-directory";
 import { searchStaffProducts, staffProduct } from "@/server/services/admin/phone-catalog";
 import { getReport, reportCsv } from "@/server/services/admin/reports.service";
 import { systemStatus } from "@/server/services/admin/system.service";
@@ -361,6 +361,23 @@ export async function handleAdminRequest(input: {
   }
   if (method === "GET" && join === "directory/addresses") {
     return { body: { items: await searchDirectoryAddresses(String(q.q ?? "")) } };
+  }
+  if (method === "POST" && join === "directory") {
+    const parsed = z.object({
+      id: z.string().min(1).optional(),
+      firstName: z.string().trim().min(1),
+      lastName: z.string().trim().min(1),
+      phone: z.string().trim().min(6).max(30),
+      email: z.string().trim().max(200).optional().default(""),
+      street: z.string().trim().optional().default(""),
+      houseNumber: z.string().trim().max(20).optional().default(""),
+      extra: z.string().trim().max(120).optional().default(""),
+      postalCode: z.string().trim().optional().default(""),
+      city: z.string().trim().optional().default(""),
+      latitude: z.number().gte(-90).lte(90).optional().nullable(),
+      longitude: z.number().gte(-180).lte(180).optional().nullable(),
+    }).parse(body);
+    return { status: 201, body: await saveDirectoryCustomer(parsed) };
   }
   if (method === "PATCH" && path[0] === "directory" && path.length === 2) {
     const parsed = z.object({

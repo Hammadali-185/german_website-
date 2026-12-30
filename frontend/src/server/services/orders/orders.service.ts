@@ -342,21 +342,24 @@ export async function createOrder(input: z.infer<typeof orderSchema>, userId?: s
     );
 
     const duplicate = Boolean(input.idempotencyKey && order.trackingTokenHash !== hashToken(trackingToken));
+    const quickPhoneOrder = (input.source === "PHONE" || input.source === "WALK_IN") && input.customer.firstName.trim() === "000000";
     if (!duplicate) {
-      await rememberOrderCustomer(order.id, {
-        firstName: order.customerFirstName,
-        lastName: order.customerLastName,
-        phone: order.customerPhone,
-        email: order.customerEmail,
-        userId,
-        street: input.fulfillment === "DELIVERY" ? input.address.street : "",
-        houseNumber: input.fulfillment === "DELIVERY" ? input.address.houseNumber : "",
-        extra: input.fulfillment === "DELIVERY" ? input.address.extra : "",
-        postalCode: input.fulfillment === "DELIVERY" ? input.address.postalCode : "",
-        city: input.fulfillment === "DELIVERY" ? input.address.city : "",
-        latitude: input.fulfillment === "DELIVERY" ? latitude ?? null : null,
-        longitude: input.fulfillment === "DELIVERY" ? longitude ?? null : null,
-      });
+      if (!quickPhoneOrder) {
+        await rememberOrderCustomer(order.id, {
+          firstName: order.customerFirstName,
+          lastName: order.customerLastName,
+          phone: order.customerPhone,
+          email: order.customerEmail,
+          userId,
+          street: input.fulfillment === "DELIVERY" ? input.address.street : "",
+          houseNumber: input.fulfillment === "DELIVERY" ? input.address.houseNumber : "",
+          extra: input.fulfillment === "DELIVERY" ? input.address.extra : "",
+          postalCode: input.fulfillment === "DELIVERY" ? input.address.postalCode : "",
+          city: input.fulfillment === "DELIVERY" ? input.address.city : "",
+          latitude: input.fulfillment === "DELIVERY" ? latitude ?? null : null,
+          longitude: input.fulfillment === "DELIVERY" ? longitude ?? null : null,
+        });
+      }
       const code = orderCode(order.publicNumber);
       const adminNotification = prisma.notification
         .create({

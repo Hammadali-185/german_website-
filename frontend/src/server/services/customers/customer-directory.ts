@@ -420,6 +420,44 @@ export async function searchDirectoryAddresses(raw: string) {
   return groupAddresses(rows);
 }
 
+export async function saveDirectoryCustomer(input: DirectoryInput & { id?: string }) {
+  await ensureOrderArchiveStorage();
+  const firstName = input.firstName.trim();
+  const lastName = input.lastName.trim();
+  const phone = input.phone.trim();
+  const email = input.email ?? "";
+  if (!firstName || !lastName) throw new HttpError(400, "Bitte einen Namen angeben.", "NAME");
+  if (firstName === "000000") throw new HttpError(400, "000000 ist für Schnellbestellungen reserviert.", "NAME");
+  if (!normalizePhoneKey(phone)) throw new HttpError(400, "Telefonnummer ist ungültig.", "PHONE");
+
+  if (input.id) {
+    await updateDirectoryCustomer(input.id, { firstName, lastName, phone, email });
+  } else {
+    const phoneKey = normalizePhoneKey(phone);
+    const existing = phoneKey ? await prisma.customer.findUnique({ where: { phoneKey } }) : null;
+    if (existing) await updateDirectoryCustomer(existing.id, { firstName, lastName, phone, email });
+  }
+
+  const linked = await linkDirectoryCustomer(prisma, {
+    firstName,
+    lastName,
+    phone,
+    email,
+    street: input.street,
+    houseNumber: input.houseNumber,
+    postalCode: input.postalCode,
+    city: input.city,
+    extra: input.extra,
+    latitude: input.latitude,
+    longitude: input.longitude,
+  });
+
+  return prisma.customer.findUniqueOrThrow({
+    where: { id: linked.id },
+    include: { addresses: { orderBy: { updatedAt: "desc" }, take: 8 } },
+  });
+}
+
 export async function updateDirectoryCustomer(id: string, input: { firstName: string; lastName: string; phone: string; email?: string | null }) {
   await ensureOrderArchiveStorage();
   const existing = await prisma.customer.findUnique({ where: { id } });
