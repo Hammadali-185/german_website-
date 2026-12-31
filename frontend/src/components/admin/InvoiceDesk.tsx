@@ -51,7 +51,7 @@ export function InvoiceDesk() {
     return () => { cancelled = true; };
   }, [q, paymentStatus, paymentMethod, invoiceStatus, from, to, sort, page, tick]);
 
-  useEffect(() => startPolling({ intervalMs: 20000, hiddenIntervalMs: 20000, onTick: async () => setTick((value) => value + 1) }), []);
+  useEffect(() => startPolling({ intervalMs: 20000, pauseWhenHidden: true, onTick: async () => setTick((value) => value + 1) }), []);
 
   useEffect(() => {
     if (!showSettings || settings) return;

@@ -1,10 +1,9 @@
 "use client";
 
 import { api, warmApi } from "@/lib/api";
-import { startPolling } from "@/lib/order-sync-client";
 import { Lock, LogOut, Menu, PanelLeft, Store, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { adminNavGroups, findAdminNavItem, type AdminSection } from "./adminNav";
 import { CatalogDesk } from "./CatalogDesk";
 import { ContactDesk } from "./ContactDesk";
@@ -26,19 +25,6 @@ type AdminUser = { id: string; email: string; firstName: string; lastName: strin
 type Area = Parameters<typeof SettingsPanel>[0]["areas"][number];
 type Hour = Parameters<typeof SettingsPanel>[0]["hours"][number];
 type Promotion = Parameters<typeof SettingsPanel>[0]["promotion"];
-
-function beep() {
-  const context = new AudioContext();
-  const oscillator = context.createOscillator();
-  const gain = context.createGain();
-  oscillator.frequency.value = 880;
-  gain.gain.value = 0.04;
-  oscillator.connect(gain);
-  gain.connect(context.destination);
-  oscillator.start();
-  oscillator.stop(context.currentTime + 0.18);
-  oscillator.onended = () => void context.close();
-}
 
 function needsSettings(section: AdminSection) {
   return section === "system-settings" || section === "catalog-areas" || section === "catalog-hours";
@@ -62,13 +48,8 @@ export function AdminDashboard({ initialSection }: { initialSection?: AdminSecti
   const [pickupMinimum, setPickupMinimum] = useState(0);
   const [preparationMinutes, setPreparationMinutes] = useState<number | null>(null);
   const [deliveryMinutesPerKm, setDeliveryMinutesPerKm] = useState<number | null>(null);
-  const [live, setLive] = useState(false);
   const [sound, setSound] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [freshIds, setFreshIds] = useState<string[]>([]);
-  const syncCursor = useRef<{ since: string | null; sinceId: string | null }>({ since: null, sinceId: null });
-  const knownIds = useRef(new Set<string>());
-  const reconcileAt = useRef(0);
+  const refreshKey = 0;
 
   const activeItem = useMemo(() => findAdminNavItem(section), [section]);
 
@@ -132,46 +113,7 @@ export function AdminDashboard({ initialSection }: { initialSection?: AdminSecti
     task.catch((caught) => setError(caught instanceof Error ? caught.message : "Admin-Daten konnten nicht geladen werden."));
   }, [section, user]);
 
-  useEffect(() => {
-    if (!user) return;
-    setLive(true);
-    const stop = startPolling({
-      intervalMs: 2500,
-      hiddenIntervalMs: 20000,
-      onTick: async (signal) => {
-        const params = new URLSearchParams();
-        if (syncCursor.current.since) params.set("since", syncCursor.current.since);
-        if (syncCursor.current.sinceId) params.set("sinceId", syncCursor.current.sinceId);
-        const data = await api<{
-          items: Array<{ id: string; status: string; createdAt: string; archivedAt?: string | null }>;
-          nextSince: string | null;
-          nextSinceId: string | null;
-        }>(`/api/admin/orders/sync?${params}`, { signal });
-
-        let bumped = false;
-        for (const order of data.items) {
-          if (order.archivedAt) continue;
-          const isNew = !knownIds.current.has(order.id);
-          knownIds.current.add(order.id);
-          if (isNew && order.status === "PENDING") {
-            setFreshIds((current) => (current.includes(order.id) ? current : [order.id, ...current].slice(0, 30)));
-            if (window.localStorage.getItem("pb-order-sound") === "1") beep();
-          }
-          bumped = true;
-        }
-        if (data.nextSince) syncCursor.current = { since: data.nextSince, sinceId: data.nextSinceId };
-        const now = Date.now();
-        if (bumped || now - reconcileAt.current > 60_000) {
-          reconcileAt.current = now;
-          setRefreshKey((value) => value + 1);
-        }
-      },
-    });
-    return () => {
-      setLive(false);
-      stop();
-    };
-  }, [user]);
+  const ordersLive = section === "sales-orders";
 
   if (!user) {
     return (
@@ -338,8 +280,8 @@ export function AdminDashboard({ initialSection }: { initialSection?: AdminSecti
               />
               Ton
             </label>
-            <span className={`rounded-full px-3 py-2 text-xs font-medium ${live ? "bg-brand/15 text-brand-deep" : "bg-white text-mute"}`}>
-              {live ? "Live" : "Getrennt"}
+            <span className={`rounded-full px-3 py-2 text-xs font-medium ${ordersLive ? "bg-brand/15 text-brand-deep" : "bg-white text-mute"}`}>
+              {ordersLive ? "Live" : "Getrennt"}
             </span>
             <button type="button" aria-label="Geschützter Bereich" title="Geschützter Bereich" onClick={() => void openArchive()} className="grid h-10 w-10 place-items-center rounded-full border border-forest/10 bg-white text-mute">
               <Lock className="h-4 w-4" />
@@ -352,13 +294,13 @@ export function AdminDashboard({ initialSection }: { initialSection?: AdminSecti
         </header>
         <main className="min-w-0 px-4 py-6 sm:px-6">
           {error ? <p className="mb-4 rounded-2xl border border-brand/20 bg-white p-4 text-sm text-brand">{error}</p> : null}
-          {section === "dashboard" ? <DashboardHome refreshKey={refreshKey} live={live} /> : null}
-          {section === "sales-orders" ? <OrderDesk mode="orders" refreshKey={refreshKey} freshIds={freshIds} /> : null}
+          {section === "dashboard" ? <DashboardHome refreshKey={refreshKey} live={ordersLive} /> : null}
+          {section === "sales-orders" ? <OrderDesk mode="orders" refreshKey={refreshKey} freshIds={[]} /> : null}
           {section === "phone-orders" ? <PhoneOrderDesk /> : null}
           {section === "archive" ? <ArchiveDesk onLocked={() => { setSection("dashboard"); setArchivePrompt(true); }} /> : null}
           {section === "invoices" ? <InvoiceDesk /> : null}
           {section === "printing" ? <PrinterDesk /> : null}
-          {section === "sales-deliveries" ? <OrderDesk mode="deliveries" refreshKey={refreshKey} freshIds={freshIds} /> : null}
+          {section === "sales-deliveries" ? <OrderDesk mode="deliveries" refreshKey={refreshKey} freshIds={[]} /> : null}
           {section === "catalog-products" ? <CatalogDesk initialTab="products" showTabs={false} /> : null}
           {section === "catalog-categories" ? <CatalogDesk initialTab="categories" showTabs={false} /> : null}
           {section === "catalog-variants" ? <CatalogDesk initialTab="variants" showTabs={false} /> : null}

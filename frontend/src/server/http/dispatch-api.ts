@@ -42,7 +42,7 @@ import {
 import { paymentMethods } from "@/server/services/payments/payments.service";
 import { withPaypalPresentation } from "@/server/services/payments/paypal-manual.service";
 import { getProduct, listCategories, listProducts } from "@/server/services/products/products.service";
-import { getLegal, getRestaurant } from "@/server/services/restaurant/restaurant.service";
+import { getLegal, getPrintAgentHours, getRestaurant } from "@/server/services/restaurant/restaurant.service";
 import { HttpError } from "@/server/utils/http";
 
 export type DispatchContext = {
@@ -183,8 +183,7 @@ export async function dispatchApi({ req, path, user }: DispatchContext): Promise
   }
 
   if (method === "GET" && join === "restaurant/hours") {
-    const restaurant = await getRestaurant();
-    return json({ timezone: restaurant.timezone, holidayMode: restaurant.holidayMode, hours: restaurant.hours });
+    return json(await getPrintAgentHours());
   }
 
   if (method === "GET" && path[0] === "legal" && path.length === 2) {

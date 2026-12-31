@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { NextResponse, type NextRequest } from "next/server";
-import { clientKey, consumeRateLimit } from "@/server/middleware/rateLimit";
+import { clientKey, consumeMemoryRateLimit, consumeRateLimit } from "@/server/middleware/rateLimit";
 import { json } from "@/server/http/respond";
 import { HttpError } from "@/server/utils/http";
 import {
@@ -9,16 +9,26 @@ import {
   startPrintPairing,
 } from "./pairing.service";
 import {
-  authenticatePrintAgent,
   claimNextJob,
   jobDocument,
   receiptForClaim,
   recordPrinters,
   reportJob,
 } from "./print.service";
+import {
+  authenticatePrintAgentCached,
+  cachedPrinterReady,
+  markHeartbeatPersisted,
+  notePrintClaimResult,
+  notePrintServiceWindow,
+  rememberHeartbeat,
+  shouldQueryDatabaseForClaim,
+} from "./print-idle";
+import { isPrintServiceActive } from "./print-hours";
+import { getRestaurantHours } from "@/server/services/restaurant/restaurant.service";
 
 export async function handlePrintAgentRequest(req: NextRequest, method: string, path: string[]) {
-  await consumeRateLimit({ key: clientKey(req, "print-agent"), limit: 120, windowMs: 60_000 });
+  consumeMemoryRateLimit({ key: clientKey(req, "print-agent"), limit: 120, windowMs: 60_000 });
   const join = path.join("/");
 
   // Pairing endpoints are unauthenticated; they use short-lived hashed secrets instead of the permanent agent token.
@@ -41,8 +51,13 @@ export async function handlePrintAgentRequest(req: NextRequest, method: string, 
 
   const header = req.headers.get("authorization") ?? "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
-  const agent = await authenticatePrintAgent(token);
-  await consumeRateLimit({ key: `print-agent:${agent.id}`, limit: 60, windowMs: 60_000 });
+  const agent = await authenticatePrintAgentCached(token);
+  consumeMemoryRateLimit({ key: `print-agent:${agent.id}`, limit: 60, windowMs: 60_000 });
+  try {
+    notePrintServiceWindow(isPrintServiceActive(new Date(), await getRestaurantHours()));
+  } catch {
+    notePrintServiceWindow(true);
+  }
 
   if (method === "POST" && join === "print-agent/heartbeat") {
     const body = z
@@ -52,12 +67,23 @@ export async function handlePrintAgentRequest(req: NextRequest, method: string, 
           .max(50),
       })
       .parse(await req.json());
-    await recordPrinters(agent.id, body.printers);
+    const beat = rememberHeartbeat(agent, token, body.printers);
+    if (beat.persist) {
+      await recordPrinters(agent.id, body.printers);
+      markHeartbeatPersisted(agent.id);
+    }
     return json({ ok: true });
   }
 
   if (method === "POST" && join === "print-agent/jobs/claim") {
-    return json(await claimNextJob(agent.id));
+    if (!shouldQueryDatabaseForClaim()) {
+      const ready = cachedPrinterReady(agent.id);
+      if (ready === false) return json({ job: null, waiting: "NO_PRINTER" });
+      if (ready === true) return json({ job: null, waiting: "EMPTY" });
+    }
+    const claimed = await claimNextJob(agent.id);
+    notePrintClaimResult(claimed);
+    return json(claimed);
   }
 
   if (method === "GET" && path[1] === "jobs" && path[3] === "document" && path.length === 4) {

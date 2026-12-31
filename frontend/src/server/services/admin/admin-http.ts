@@ -23,6 +23,7 @@ import {
 import { directoryHistory, saveDirectoryCustomer, searchDirectory, searchDirectoryAddresses, updateDirectoryCustomer } from "@/server/services/customers/customer-directory";
 import { searchStaffProducts, staffProduct } from "@/server/services/admin/phone-catalog";
 import { getReport, reportCsv } from "@/server/services/admin/reports.service";
+import { invalidateRestaurantHoursCache } from "@/server/services/restaurant/restaurant.service";
 import { systemStatus } from "@/server/services/admin/system.service";
 import {
   assertVariantBelongsToProduct,
@@ -597,7 +598,9 @@ export async function handleAdminRequest(input: {
   const openingTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Uhrzeit muss HH:MM sein.");
   if (method === "PATCH" && path[0] === "hours" && path.length === 2) {
     const parsed = z.object({ opens: openingTimeSchema, closes: openingTimeSchema }).parse(body);
-    return { body: await prisma.openingHours.update({ where: { id: path[1] }, data: parsed }) };
+    const hours = await prisma.openingHours.update({ where: { id: path[1] }, data: parsed });
+    invalidateRestaurantHoursCache();
+    return { body: hours };
   }
 
   if (method === "PATCH" && join === "restaurant") {
@@ -611,7 +614,9 @@ export async function handleAdminRequest(input: {
       .parse(body);
     const restaurant = await prisma.restaurant.findFirst();
     if (!restaurant) throw new HttpError(503, "Restaurantdaten fehlen.", "NOT_READY");
-    return { body: await prisma.restaurant.update({ where: { id: restaurant.id }, data: parsed }) };
+    const updated = await prisma.restaurant.update({ where: { id: restaurant.id }, data: parsed });
+    invalidateRestaurantHoursCache();
+    return { body: updated };
   }
 
   if (method === "PATCH" && path[0] === "promotions" && path.length === 2) {

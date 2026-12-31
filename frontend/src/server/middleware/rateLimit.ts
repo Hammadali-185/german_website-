@@ -39,6 +39,22 @@ export async function consumeRateLimit({ key, limit, windowMs }: LimitOptions) {
   }
 }
 
+const memoryBuckets = new Map<string, { count: number; resetAt: number }>();
+
+/** In-process limit for high-frequency print-agent polls. Avoids a Neon write on every heartbeat. */
+export function consumeMemoryRateLimit({ key, limit, windowMs }: LimitOptions) {
+  const now = Date.now();
+  const existing = memoryBuckets.get(key);
+  if (!existing || existing.resetAt <= now) {
+    memoryBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return;
+  }
+  existing.count += 1;
+  if (existing.count > limit) {
+    throw new HttpError(429, "Zu viele Anfragen. Bitte später erneut versuchen.", "RATE_LIMIT");
+  }
+}
+
 export function clientKey(req: Request, suffix: string) {
   const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   const ip = forwarded || "unknown";

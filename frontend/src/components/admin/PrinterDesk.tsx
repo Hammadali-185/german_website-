@@ -180,7 +180,7 @@ export function PrinterDesk() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tick drives refresh; data only gates initial busy
   }, [tick]);
 
-  useEffect(() => startPolling({ intervalMs: 10000, hiddenIntervalMs: 20000, onTick: async () => setTick((value) => value + 1) }), []);
+  useEffect(() => startPolling({ intervalMs: 10000, pauseWhenHidden: true, onTick: async () => setTick((value) => value + 1) }), []);
 
   // Owner only needs the PC that is online now. Offline / old pairings stay hidden.
   const liveAgents = (data?.agents ?? []).filter((agent) => !agent.revokedAt && agent.connected);

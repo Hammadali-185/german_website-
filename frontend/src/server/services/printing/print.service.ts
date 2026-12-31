@@ -18,7 +18,7 @@ import {
   type ReceiptPayload,
 } from "./receipt-lines";
 
-const STALE_MS = 45_000;
+const STALE_MS = 15 * 60_000;
 const ABANDON_MS = 3 * 60_000;
 /** Empty polls stay cheap. Recovery still runs well inside the 3-minute abandon window. */
 export const CLAIM_MAINTENANCE_MS = 60_000;
@@ -97,6 +97,8 @@ export async function recordConfirmedPrintIntent(orderId: string) {
     create: { orderId, dedupeKey: "AUTO" },
     update: {},
   });
+  const { markPrintWorkPending } = await import("./print-idle");
+  markPrintWorkPending();
   return { skipped: null };
 }
 
@@ -211,6 +213,8 @@ async function createJob(input: {
     await prisma.printJob.update({ where: { id: job.id }, data: { documentName: `pb-${job.id}.pdf` } });
     await note(input.invoiceId, "PRINT_QUEUED", input.detail);
     await touchOrder(input.orderId);
+    const { markPrintWorkPending } = await import("./print-idle");
+    markPrintWorkPending();
     return job;
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && input.invoiceId) {
@@ -392,12 +396,16 @@ export async function rotatePrintAgent(id: string) {
     where: { id },
     data: { tokenHash: hashToken(token), tokenPrefix: token.slice(0, 12), revokedAt: null },
   });
+  const { forgetPrintAgentCache } = await import("./print-idle");
+  forgetPrintAgentCache(id);
   return { agent: { id: agent.id, name: agent.name, tokenPrefix: agent.tokenPrefix }, token };
 }
 
 export async function revokePrintAgent(id: string) {
   await ensurePrintStorage();
   await prisma.printAgent.update({ where: { id }, data: { revokedAt: new Date() } });
+  const { forgetPrintAgentCache } = await import("./print-idle");
+  forgetPrintAgentCache(id);
   return { revoked: true };
 }
 
@@ -411,6 +419,8 @@ export async function revokeOfflinePrintAgents() {
     .map((agent) => agent.id);
   if (!staleIds.length) return { revoked: 0 };
   await prisma.printAgent.updateMany({ where: { id: { in: staleIds } }, data: { revokedAt: new Date() } });
+  const { forgetPrintAgentCache } = await import("./print-idle");
+  for (const id of staleIds) forgetPrintAgentCache(id);
   return { revoked: staleIds.length };
 }
 
@@ -466,10 +476,18 @@ export async function recordPrinters(agentId: string, printers: Array<{ name: st
   const agent = await prisma.printAgent.update({ where: { id: agentId }, data: { lastSeenAt: now } });
   // Same Windows PC name = same machine. Drop older pairings so Admin is not filled with offline clones.
   if (agent.name.trim()) {
-    await prisma.printAgent.updateMany({
+    const replaced = await prisma.printAgent.findMany({
       where: { id: { not: agentId }, name: agent.name, revokedAt: null },
-      data: { revokedAt: now },
+      select: { id: true },
     });
+    if (replaced.length) {
+      await prisma.printAgent.updateMany({
+        where: { id: { in: replaced.map((row) => row.id) } },
+        data: { revokedAt: now },
+      });
+      const { forgetPrintAgentCache } = await import("./print-idle");
+      for (const row of replaced) forgetPrintAgentCache(row.id);
+    }
   }
   const names = new Set<string>();
   for (const printer of printers) {

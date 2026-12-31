@@ -2,8 +2,29 @@
 
 import { api } from "@/lib/api";
 import { formatEuro } from "@/lib/format";
+import { startPolling } from "@/lib/order-sync-client";
 import { ADMIN_STATUS_OPTIONS, adminStatusChoices, statusLabel } from "@pizzablitz/shared";
 import { useEffect, useRef, useState } from "react";
+
+const orderSyncMemory = {
+  since: null as string | null,
+  sinceId: null as string | null,
+  known: new Set<string>(),
+  reconcileAt: 0,
+};
+
+function beep() {
+  const context = new AudioContext();
+  const oscillator = context.createOscillator();
+  const gain = context.createGain();
+  oscillator.frequency.value = 880;
+  gain.gain.value = 0.04;
+  oscillator.connect(gain);
+  gain.connect(context.destination);
+  oscillator.start();
+  oscillator.stop(context.currentTime + 0.18);
+  oscillator.onended = () => void context.close();
+}
 
 type Queue = "all" | "pending" | "active" | "completed" | "rejected" | "cancelled";
 
@@ -129,6 +150,54 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [localFresh, setLocalFresh] = useState<string[]>([]);
+  const shownFresh = mode === "orders" ? localFresh : freshIds;
+  const onScreen = useRef(true);
+
+  useEffect(() => {
+    if (mode !== "orders") return;
+    onScreen.current = true;
+    const stop = startPolling({
+      intervalMs: 2500,
+      pauseWhenHidden: true,
+      onTick: async (signal) => {
+        if (!onScreen.current) return;
+        const params = new URLSearchParams();
+        if (orderSyncMemory.since) params.set("since", orderSyncMemory.since);
+        if (orderSyncMemory.sinceId) params.set("sinceId", orderSyncMemory.sinceId);
+        const data = await api<{
+          items: Array<{ id: string; status: string; createdAt: string; archivedAt?: string | null }>;
+          nextSince: string | null;
+          nextSinceId: string | null;
+        }>(`/api/admin/orders/sync?${params}`, { signal });
+        if (!onScreen.current) return;
+        let bumped = false;
+        for (const order of data.items) {
+          if (order.archivedAt) continue;
+          const isNew = !orderSyncMemory.known.has(order.id);
+          orderSyncMemory.known.add(order.id);
+          if (isNew && order.status === "PENDING") {
+            setLocalFresh((current) => (current.includes(order.id) ? current : [order.id, ...current].slice(0, 30)));
+            if (window.localStorage.getItem("pb-order-sound") === "1") beep();
+          }
+          bumped = true;
+        }
+        if (data.nextSince) {
+          orderSyncMemory.since = data.nextSince;
+          orderSyncMemory.sinceId = data.nextSinceId;
+        }
+        const now = Date.now();
+        if (bumped || now - orderSyncMemory.reconcileAt > 60_000) {
+          orderSyncMemory.reconcileAt = now;
+          setRevision((value) => value + 1);
+        }
+      },
+    });
+    return () => {
+      onScreen.current = false;
+      stop();
+    };
+  }, [mode]);
 
   function resetPage() {
     setPage(1);
@@ -354,8 +423,8 @@ export function OrderDesk({ mode, refreshKey, freshIds }: { mode: "orders" | "de
             </thead>
             <tbody>
               {data?.items.map((order) => (
-                <tr key={order.id} onClick={() => setSelectedId(order.id)} className={`cursor-pointer border-b border-neutral-100 ${isFresh(order, freshIds) ? "bg-[#C8102E]/10" : selected?.id === order.id ? "bg-neutral-50" : ""}`}>
-                  <td className="p-3 font-medium">{order.customerFirstName} {order.customerLastName}{isFresh(order, freshIds) ? <span className="ml-2 rounded-full bg-[#C8102E] px-2 py-0.5 text-[11px] text-white">Neu</span> : null}{mode === "orders" && order.source && order.source !== "WEBSITE" ? <span className="ml-2 text-xs text-neutral-500">{order.source === "PHONE" ? "Telefon" : "Vor Ort"}</span> : null}</td>
+                <tr key={order.id} onClick={() => setSelectedId(order.id)} className={`cursor-pointer border-b border-neutral-100 ${isFresh(order, shownFresh) ? "bg-[#C8102E]/10" : selected?.id === order.id ? "bg-neutral-50" : ""}`}>
+                  <td className="p-3 font-medium">{order.customerFirstName} {order.customerLastName}{isFresh(order, shownFresh) ? <span className="ml-2 rounded-full bg-[#C8102E] px-2 py-0.5 text-[11px] text-white">Neu</span> : null}{mode === "orders" && order.source && order.source !== "WEBSITE" ? <span className="ml-2 text-xs text-neutral-500">{order.source === "PHONE" ? "Telefon" : "Vor Ort"}</span> : null}</td>
                   <td>{order.customerPhone}</td>
                   <td>{mode === "deliveries" ? <>{order.street}, {order.postalCode} {order.city}<br /><span className="text-neutral-500">{order.deliveryArea?.locality ?? "—"}{typeof order.distanceKm === "number" ? ` · ${order.distanceKm.toLocaleString("de-DE", { maximumFractionDigits: 1 })} km` : ""} · {formatEuro(order.deliveryFeeCents)}</span></> : (order.fulfillment === "DELIVERY" ? "Lieferung" : "Abholung")}</td>
                   <td>{berlinTime(order.createdAt)}</td>
